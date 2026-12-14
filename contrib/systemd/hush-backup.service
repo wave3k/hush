@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Daily cold backup of the Hush vault.
+#
+# A copy of `vault.db` costs nothing to make and needs no password: the vault is
+# already encrypted at rest, and `VACUUM INTO` gives a coherent snapshot even
+# while the daemon writes. What this unit CANNOT do is prove the copy is intact:
+# that check needs the vault master key, and a service account holding the key
+# permanently would defeat the point of the vault being locked.
+#
+# So this is insurance against losing the file, not a cryptographic audit.
+# Run `hush backup verify <file>` by hand from time to time for the full check.
+#
+# Setup (as root):
+#   install -m 0644 contrib/systemd/hush-backup.service /etc/systemd/system/
+#   install -m 0644 contrib/systemd/hush-backup.timer   /etc/systemd/system/
+#   # optional: a second destination on another disk
+#   install -d -m 0700 -o hush -g hush /mnt/external/hush
+#   systemctl edit hush-backup.service   # Environment=HUSH_BACKUP_DIR=/mnt/external/hush
+#   systemctl daemon-reload && systemctl enable --now hush-backup.timer
+#   systemctl list-timers hush-backup.timer
+#
+# The unit runs as the `hush` account because the vault and its folder are 0700
+# and 0600 and belong to it. It does not touch the daemon: no socket, no unlock.
+
+[Unit]
+Description=Hush cold backup (structure-checked, not cryptographically verified)
+Documentation=https://github.com/wave3k/hush/blob/main/docs/DEPLOY.md
+# A backup of a vault that does not exist yet would fail at every boot.
+ConditionPathExists=/var/lib/hush/vault.db
+After=hush.service
+
+[Service]
+Type=oneshot
+User=hush
+Group=hush
+Environment=HUSH_HOME=/var/lib/hush
+# Set this to a path on another disk to keep a copy that survives the vault's
+# disk. The default is the vault's own folder, which does not protect against it.
+#Environment=HUSH_BACKUP_DIR=/mnt/external/hush
+# 14 days of history at one run per day. Raise it on the command line below.
+#Environment=HUSH_BACKUP_KEEP=14
+ExecStart=/usr/local/bin/hush backup auto
+# A failed backup must be visible: journald keeps the message, and the timer
+# still fires tomorrow, so one bad night does not stop the schedule.
+SuccessExitStatus=0
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# The vault folder and, when set, the external destination.
+ReadWritePaths=/var/lib/hush

@@ -1,0 +1,20 @@
+node_modules/
+dist/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+.env
+.env.*
+*.hush
+session.sock
+unlock-state.json
+unlock-state.json.*.tmp
+*.sock
+backups/
+*.avant-restauration-*
+*.restauration
+.commandcode/
+
+# Local browser traces from Chrome DevTools / Playwright MCP
+.playwright-mcp/

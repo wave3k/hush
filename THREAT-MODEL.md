@@ -1,0 +1,187 @@
+# Hush threat model
+
+What Hush protects, what it does not, and how to deploy it so that the boundary
+is real. Complements the "Security" section of the README.
+
+## The boundary that matters: the user account
+
+Hush runs under your account. The vault file (`vault.db`, `0600`) and the
+daemon's socket (`session.sock`, `0600`) are only accessible to that account, and
+to root. **An agent launched under the same account can read and write the vault
+file.** Encryption stops it from reading what it was not given; it cannot stop it
+from modifying the rows of the file.
+
+### What holds even against an agent that writes the file
+
+- **Secrets outside its scope.** It has neither the VMK nor the keys of the other
+  items. Since schema 8, token state is authenticated under the VMK:
+  - each token carries an HMAC tag over its fields fixed at creation (hash, salt,
+    scope keys, dates);
+  - each wrapped key (`token_keys`) carries a MAC;
+  - the integrity seal covers the tags: putting back an old token row is
+    detectable;
+  - a rotation only re-wraps for an authentic, live token whose scope covers the
+    item. An injected row is deleted, never honored.
+- **Items and their history**: integrity seal; any modification made outside Hush
+  blocks operations until `hush doctor`.
+- **The anchored log**: modifying, deleting or reordering an anchored entry is
+  detectable; so is erasing the audit key.
+- **Secrets sent to the trash**: `rm` removes their keys from every token and
+  renews the content key.
+
+### What does not hold against an agent that writes the file
+
+- **Its quota and expiry, for what it already holds.** The usage count is
+  written by the agent itself, without the VMK. It can raise `uses_left` or push
+  back `expires_at` and keep **reading the keys it has already received**, until
+  the next human operation: that operation sees the invalid tag, destroys its
+  keys and renews the content keys. It never obtains a new key. Quota and
+  lifetime are therefore **safeguards against an agent that respects the tool**,
+  not a barrier against a hostile agent of the same account.
+- **Recent log entries** (before the next anchor): it can erase them or add fake
+  ones.
+- **Replacing the entire file** with an older copy, consistent with its own seal.
+- **Availability**: it can corrupt or delete the file. Backups (`hush backup`)
+  are the answer.
+
+### Out of Hush's reach
+
+- A compromised host with memory access while a session is open.
+- root.
+- The clipboard, shell history, screenshots.
+- A weak or reused master password.
+- After a password leak: whoever knows it **and** can write the file can put the
+  old envelope back (the VMK does not change). Restore a safe backup and rotate
+  the secrets.
+- An unpaired machine that keeps its SSH key: remove the key too.
+
+## Deploying so that the boundary is real
+
+For an agent **not** to be able to write the vault, it must not run under the
+same account as the vault. Two options, from the simplest to the strictest.
+
+### 1. A dedicated account for the agent
+
+The agent runs under another user; it receives a token (`HUSH_TOKEN`) or goes
+through `ssh hush@localhost hush mcp`. The vault stays in the home directory of
+the user who owns it (`0700`), out of the agent's reach.
+
+### 2. A dedicated service (systemd)
+
+The vault belongs to a service user; humans and agents go through SSH
+(`hush connect`) or through the MCP server launched under that account.
+
+```ini
+# /etc/systemd/system/hush.service — sketch, to adapt
+# (full example with setup steps: contrib/systemd/hush.service)
+[Service]
+User=hush
+Group=hush
+Environment=HUSH_HOME=/var/lib/hush
+ExecStart=/usr/local/bin/hush __broker
+StateDirectory=hush
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/hush
+```
+
+The daemon keeps default deny: without a session token, nothing.
+
+## Checking
+
+```bash
+hush doctor               # integrity, log, directory and file permissions
+hush doctor --json        # "permissions" field: ok | warn | danger
+hush doctor --fix-permissions
+```
+
+`doctor` never changes a directory's permissions without confirmation:
+`HUSH_HOME` may point at a shared directory.
+
+## Known limits of the daemon
+
+- The socket is `0600`: only your account and root can connect to it. Bun does
+  not expose `SO_PEERCRED`, so the peer's UID is not checked on top of that.
+- A process of your account that steals the session token (the `HUSH_SESSION`
+  variable of a shell) uses it as you until `hush lock`.
+
+## Brute-forcing the master password
+
+Every failed unlock is counted in `unlock-state.json`, next to the vault:
+
+| Consecutive failures | What happens |
+| --- | --- |
+| 1–2 | accepted immediately |
+| 3–9 | refused until the delay expires; it doubles from 1 s to 64 s, and the message gives the remaining time |
+| 10+ | locked for 15 minutes, **even with the correct password** |
+
+The delay is checked **before** Argon2id: a refused attempt derives nothing, so
+an attacker gets no CPU or memory out of the server, and the password is not
+even compared. A success clears the file.
+
+The state is a file rather than memory on purpose: the in-process counter was
+lost on every daemon restart, and a CLI run outside a session (`hush get` with
+`HUSH_PASSWORD`) started from a fresh process each time. The same limiter covers
+the recovery key.
+
+**What it does not do.** A process running under the vault's own account can
+delete `unlock-state.json` and start over. This is the same boundary as the rest
+of the vault: the limiter slows down an automated attempt that goes through
+Hush, and the real defence against a hostile same-account process is the
+dedicated service account above. It also does not make a weak password strong:
+Argon2id (64 MiB, 3 passes) raises the cost of each attempt, nothing more.
+
+## Audit log retention
+
+The log is append-only and grows without limit. Deleting from its head breaks
+two independent things: the **chain** (each entry hashes the previous one) and
+the **anchor** (an HMAC under the VMK over the last hash). `doctor` would report
+the log as tampered — correctly, since a real attacker deleting evidence looks
+exactly the same.
+
+Hush therefore never purges without leaving a verifiable **base point**:
+
+```text
+base = { seq, hash, ts, savedAt }        authenticated by HMAC under the VMK
+```
+
+- `seq` and `hash` are those of the **last removed entry**. The chain is then
+  verified as starting from `seq + 1`, linked to `hash`: the log still proves
+  itself, from the oldest entry kept.
+- The HMAC (`hush/audit-base/v1:<vaultId>`, derived from the VMK) means an agent
+  that can write the file cannot move the base point to hide a deletion. Forging
+  one is the same problem as forging the anchor.
+- `seq` keeps increasing: there is no numbering gap in the kept part, and a hole
+  between the base point and the first kept entry is reported as missing entries.
+
+The workflow is deliberately three separate commands:
+
+```bash
+hush audit retention                    # shows the plan, changes nothing
+hush audit export archive.json          # decrypted archive, written 0600, re-read
+hush audit prune --archive archive.json # verifies the archive, asks, purges
+```
+
+`prune` refuses if the archive does not match exactly what would be deleted —
+another vault's archive, or one taken before new entries aged in. Deletion is
+always the consequence of a verified archive, never the other way round.
+
+### What this does and does not protect
+
+- **Detects**: an entry removed from the kept part; an entry modified; the base
+  point moved, deleted or emptied; a gap between the base point and the first
+  kept entry.
+- **Does not detect**: an attacker who deletes entries **and** has the VMK, and
+  can therefore compute a fresh base point. That is the same boundary as
+  everything else in this document — with the VMK in hand, the vault is theirs.
+- **Does not protect the archive**: it is decrypted on purpose (it has to survive
+  losing the vault), so it says who read what. It is written `0600`, and the
+  command says so. Encrypt it yourself before storing it off the machine.
+
+Unlimited growth remains the default: `hush audit retention` reports how much
+*is* purgeable, and nothing happens until you run the three commands. A deployment
+that prefers "grow forever, archive manually" can simply never run them.

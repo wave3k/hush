@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** Guichet (OpenTUI) : règles de la demande d'accès et chargement de la partie native. */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FrameBufferRenderable } from '@opentui/core';
+import { createTestRenderer } from '@opentui/core/testing';
+import type { AccessRequest } from '../src/requests.ts';
+import { installLibrary, prepareOpenTui } from '../src/tui-next/native.ts';
+import { nextRequest, openRequest, press, sheet } from '../src/tui-next/request.ts';
+import { doctorForm, itemForm, itemOptions, read, tokenForm, tokenOptions } from '../src/tui-next/forms.ts';
+import { CONFIRM_ARM_MS, forget, handleKey, initialState, open as openModal, paste, type State } from '../src/tui-next/model.ts';
+import { Painter } from '../src/tui-next/painter.ts';
+import { animating, paint } from '../src/tui-next/screens.ts';
+import { removeDir } from './support/rm.ts';
+
+const FAKE_REQUEST: AccessRequest = {
+  id: 'a1b2c3d4e5f60718',
+  kind: 'item',
+  target: 'deploy-key',
+  reason: 'Déployer la version 2 sur le serveur de préproduction.',
+  requester: 'claude-code',
+  matches: 1,
+  sensitive: ['deploy-key'],
+  created_at: Date.now(),
+  expires_at: Date.now() + 10 * 60 * 1000,
+  status: 'pending',
+  decided_at: null,
+  token: null,
+};
+
+const later = Date.now() + 5000;
+const open = () => openRequest(FAKE_REQUEST);
+
+describe('règles de la fiche', () => {
+  test('rien avant 1,5 s, sauf « plus tard »', () => {
+    const view = open();
+    const screen = sheet(view, 80, 24);
+    expect(press(view, 'o', screen, view.openedAt + 1000)).toBe('none');
+    expect(press(view, 'x', screen, view.openedAt + 1000)).toBe('none');
+    expect(press(view, 'escape', screen, view.openedAt + 10)).toBe('later');
+    expect(press(view, 'o', screen, view.openedAt + 1600)).toBe('approve');
+  });
+
+  test('Entrée n’approuve jamais, y compris au pavé numérique', () => {
+    const view = open();
+    for (const key of ['return', 'enter', 'kpenter', 'space', 'y']) {
+      expect(press(view, key, sheet(view, 80, 24), later)).toBe('redraw');
+    }
+  });
+
+  test('la plus ancienne demande passe d’abord, sauf si elle a été repoussée', () => {
+    // Ordre du coffre : la plus récente en tête.
+    const pending = ['recente', 'milieu', 'ancienne'].map((id) => ({ ...FAKE_REQUEST, id }));
+    expect(nextRequest(pending, new Set())?.id).toBe('ancienne');
+    expect(nextRequest(pending, new Set(['ancienne']))?.id).toBe('milieu');
+    expect(pending[0]!.id).toBe('recente');
+  });
+
+  test('un avertissement qui ne tient pas interdit d’accorder', () => {
+    const view = openRequest({ ...FAKE_REQUEST, sensitive: Array.from({ length: 60 }, (_, i) => `secret-${i}`) });
+    const screen = sheet(view, 56, 15);
+    expect(screen.warningFits).toBe(false);
+    expect(press(view, 'o', screen, later)).toBe('redraw');
+    expect(view.error).toBeDefined();
+  });
+
+  test('le texte de l’agent ne passe aucune séquence au terminal', () => {
+    const view = openRequest({ ...FAKE_REQUEST, requester: 'a\x1b]52;c;AAAA\x07b', reason: 'x\x1b[2Jy‮z' });
+    const text = sheet(view, 80, 24).lines.flat().map((part) => part.text).join('');
+    expect(text).not.toMatch(/[\x00-\x1f‮]/);
+  });
+});
+
+/** Peint un état dans un terminal de test et rend le texte à l'écran. */
+async function render(state: State, cols = 80, rows = 24, now = Date.now() + 60_000): Promise<string> {
+  const setup = await createTestRenderer({ width: cols, height: rows });
+  try {
+    const frame = new FrameBufferRenderable(setup.renderer, { id: 'test', width: cols, height: rows });
+    setup.renderer.root.add(frame);
+    paint(new Painter(frame.frameBuffer), state, now);
+    await setup.renderOnce();
+    return setup.captureCharFrame();
+  } finally {
+    await setup.dispose();
+  }
+}
+
+const item = (name: string, tags: string[] = ['dev']) => ({ id: name, name, type: 'api_token', tags, updated_at: Date.now(), deleted_at: null });
+const unlocked = (): State => ({ ...initialState(), locked: false, items: [item('github'), item('openai', ['ai']), item('aws', ['prod'])] });
+const full = (value: string) => ({ ...item('github'), username: 'demo', url: null, value, notes: null, created_at: Date.now() });
+const size = { cols: 80, rows: 24 };
+const press_ = (state: State, name: string, sequence = name.length === 1 ? name : '', ctrl = false) => handleKey(state, { name, sequence, ctrl }, size);
+
+describe('rendu OpenTUI', () => {
+  for (const [cols, rows] of [
+    [80, 24],
+    [56, 15],
+  ] as const) {
+    test(`la demande tient en ${cols} × ${rows}, avec avertissement, choix, touches et tampon`, async () => {
+      const state = unlocked();
+      const view = open();
+      view.request = { ...FAKE_REQUEST, reason: 'une raison très longue '.repeat(12) };
+      state.request = { view, decision: null, decidedAt: null };
+      expect(sheet(view, cols, rows).warningFits).toBe(true);
+      const frame = await render(state, cols, rows);
+      for (const part of ['GUICHET', 'claude-code', 'deploy-key', '⚠', '10 min', 'accorder', 'esc', '└']) {
+        expect(frame).toContain(part);
+      }
+      state.request.decision = 'approve';
+      expect(await render(state, cols, rows)).toContain('ACCORDÉ');
+    });
+  }
+
+  test('liste : logo, onglets, dossiers et secrets', async () => {
+    const frame = await render(unlocked(), 120, 30);
+    for (const part of ['▐hush▌', 'Secrets', 'Journal', '#prod', 'github', 'openai', 'aws', 'chercher']) expect(frame).toContain(part);
+  });
+
+  test('coffre verrouillé : le logo est caviardé et rien du coffre n’apparaît', async () => {
+    const state = unlocked();
+    state.detail = { summary: state.items[0]!, full: full('S3CRET'), revealedAt: 0 };
+    forget(state);
+    state.password = 'motdepasse';
+    const frame = await render(state);
+    expect(frame).toContain('▐████▌');
+    expect(frame).toContain('coffre verrouillé');
+    expect(frame).not.toMatch(/github|S3CRET|motdepasse/);
+  });
+
+  test('la valeur reste sous la barre jusqu’à « g », et ne passe aucune séquence au terminal', async () => {
+    const state = unlocked();
+    state.detail = { summary: state.items[0]!, full: full('ghp_S3CRET\u001b[2Jfin'), revealedAt: null };
+    expect(await render(state)).not.toContain('S3CRET');
+    press_(state, 'g');
+    const frame = await render(state);
+    expect(frame).toContain('ghp_S3CRET');
+    expect(frame).not.toContain('\u001b');
+  });
+
+  test('un secret long s’affiche en entier, sur plusieurs lignes', async () => {
+    const value = 'k'.repeat(150) + 'FIN';
+    const state = unlocked();
+    state.detail = { summary: state.items[0]!, full: full(value), revealedAt: 0 };
+    const frame = await render(state);
+    expect(frame.replace(/[^kFIN]/g, '').match(/k/g)!.length).toBeGreaterThanOrEqual(150);
+    expect(frame).toContain('FIN');
+  });
+
+  test('sous la taille minimale, aucune donnée n’est affichée', async () => {
+    expect(await render(unlocked(), 50, 12)).not.toContain('github');
+  });
+});
+
+describe('navigation', () => {
+  test('les dossiers et la recherche filtrent, « q » reste une lettre pendant la saisie', () => {
+    const state = unlocked();
+    press_(state, 'right');
+    expect(handleKey(state, { name: 'return', sequence: '\r' }, size)).toEqual({ kind: 'open', name: 'openai' });
+    press_(state, 'left');
+    press_(state, '/', '/');
+    expect(press_(state, 'q')).toEqual({ kind: 'redraw' });
+    expect(state.query).toBe('q');
+    press_(state, 'escape');
+    expect([state.query, state.searching]).toEqual(['', false]);
+  });
+
+  test('pendant le déverrouillage, une seconde validation n’envoie rien', () => {
+    const state = initialState();
+    for (const char of 'abc') press_(state, char);
+    expect(press_(state, 'return')).toEqual({ kind: 'unlock', password: 'abc' });
+    expect(state.password).toBe('');
+    press_(state, 'x');
+    expect(press_(state, 'return')).toEqual({ kind: 'none' });
+  });
+
+  test('une demande ouverte capte les touches, mais ^l verrouille toujours', () => {
+    const state = unlocked();
+    state.request = { view: openRequest(FAKE_REQUEST, Date.now() - 5000), decision: null, decidedAt: null };
+    expect(press_(state, 'return').kind).toBe('redraw');
+    expect(press_(state, 'q').kind).toBe('redraw');
+    expect(press_(state, 'l', '', true)).toEqual({ kind: 'lock' });
+    expect(press_(state, 'o')).toEqual({ kind: 'decide', decision: 'approve' });
+    press_(state, 'escape');
+    expect(state.request).toBeNull();
+    expect(state.later.size).toBe(1);
+  });
+
+  test('les animations s’arrêtent : rien à redessiner au repos', () => {
+    const state = unlocked();
+    state.unlockedAt = state.pageAt = Date.now();
+    expect(animating(state, Date.now())).toBe(true);
+    expect(animating(state, Date.now() + 1000)).toBe(false);
+  });
+});
+
+const type = (state: State, text: string) => {
+  for (const char of text) press_(state, char === ' ' ? 'space' : char, char);
+};
+const token = (name: string) => ({ id: name, name, tags: ['dev'], types: [], items: [], created_at: Date.now(), expires_at: Date.now() + 3600_000, uses_left: 5, last_used_at: null, status: 'actif' as const });
+
+describe('pages et fenêtres', () => {
+  test('jetons, journal, appareils et réglages s’affichent, en 120 comme en 56 colonnes', async () => {
+    const state = unlocked();
+    state.tokens = [token('bot')];
+    state.clients = [{ id: 'c1', label: 'portable', fingerprint: null, paired_at: Date.now(), last_seen_at: null }];
+    state.audit = { state: 'ok', total: 1, anchored: 1, unanchored: 0, problems: [], entries: [{ seq: 1, ts: Date.now(), actor: { kind: 'local' }, actor_label: 'local', action: 'get', outcome: 'denied', detail: 'non' }] };
+    for (const [page, expected] of [['tokens', 'bot'], ['audit', 'local'], ['devices', 'portable'], ['settings', 'Langue']] as const) {
+      state.page = page;
+      for (const [cols, rows] of [[120, 30], [56, 15]] as const) expect(await render(state, cols, rows)).toContain(expected);
+    }
+  });
+
+  test('une confirmation attend « o » : ni Entrée, ni une touche déjà en route', () => {
+    const state = unlocked();
+    const now = Date.now();
+    handleKey(state, { name: 'x', sequence: 'x' }, size, now);
+    expect(state.modal?.kind).toBe('confirm');
+    expect(handleKey(state, { name: 'o', sequence: 'o' }, size, now + 10)).toEqual({ kind: 'none' });
+    expect(handleKey(state, { name: 'return', sequence: '\r' }, size, now + 5000)).toEqual({ kind: 'none' });
+    expect(handleKey(state, { name: 'o', sequence: 'o' }, size, now + CONFIRM_ARM_MS + 1)).toEqual({ kind: 'act', act: { type: 'trash', name: 'github' } });
+    expect(state.modal).toBeNull();
+  });
+
+  test('un formulaire garde toutes les lettres, y compris les raccourcis', () => {
+    const state = unlocked();
+    press_(state, 'n');
+    type(state, 'qxt?v');
+    const form = state.modal!;
+    expect(form.kind).toBe('form');
+    if (form.kind !== 'form') return;
+    expect(read(form, 'name')).toBe('qxt?v');
+    expect(() => itemOptions(form)).toThrow();
+    press_(state, 'down');
+    press_(state, 'down');
+    type(state, 's3cret');
+    expect(itemOptions(form)).toMatchObject({ name: 'qxt?v', type: 'password', value: 's3cret', tags: [] });
+    expect(handleKey(state, { name: 's', sequence: '\u0013', ctrl: true }, size)).toEqual({ kind: 'submit' });
+  });
+
+  test('la valeur collée garde ses lignes, pas les autres champs', () => {
+    const state = unlocked();
+    openModal(state, itemForm());
+    paste(state, 'a\nb');
+    const form = state.modal!;
+    if (form.kind !== 'form') throw new Error('formulaire attendu');
+    form.focus = 2;
+    paste(state, 'ligne1\nligne2\n');
+    expect([read(form, 'name'), read(form, 'value')]).toEqual(['a b', 'ligne1\nligne2']);
+  });
+
+  test('un jeton demande un tag ou un item, et « illimité » reste une valeur vide', () => {
+    const form = tokenForm();
+    form.fields[0]!.value = 'bot';
+    expect(() => tokenOptions(form)).toThrow();
+    form.fields[1]!.value = 'dev, ci';
+    form.fields[5]!.value = '';
+    expect(tokenOptions(form)).toMatchObject({ name: 'bot', tags: ['dev', 'ci'], types: [], ttlSeconds: 3600, uses: null });
+  });
+
+  test('les mots de passe saisis ne sont jamais écrits à l’écran, et le verrouillage ferme tout', async () => {
+    const state = unlocked();
+    openModal(state, doctorForm(), 0);
+    paste(state, 'tres-secret');
+    expect(await render(state)).not.toContain('tres-secret');
+    state.tokens = [token('bot')];
+    state.trash = [item('vieux')];
+    forget(state);
+    expect([state.modal, state.tokens, state.trash.length, state.items.length]).toEqual([null, null, 0, 0]);
+  });
+
+  test('un jeton affiché une seule fois ne se ferme que par échappement', () => {
+    const state = unlocked();
+    openModal(state, { kind: 'notice', title: 'jeton', lines: [], copy: 'hush_x' });
+    for (const key of ['q', 'return', 'n']) press_(state, key);
+    expect(state.modal?.kind).toBe('notice');
+    expect(press_(state, 'y')).toEqual({ kind: 'copy-text', text: 'hush_x' });
+    press_(state, 'escape');
+    expect(state.modal).toBeNull();
+  });
+
+  test('changer de page demande ses données, sans attendre pour l’afficher', () => {
+    const state = unlocked();
+    expect(press_(state, '2')).toEqual({ kind: 'load', page: 'tokens' });
+    expect(state.page).toBe('tokens');
+  });
+});
+
+describe('partie native', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) removeDir(dir);
+  });
+  const temp = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'hush-native-'));
+    dirs.push(dir);
+    return dir;
+  };
+  const bytes = new TextEncoder().encode('bibliotheque');
+  const mode = (path: string): number => lstatSync(path).mode & 0o777;
+
+  test('installée dans un dossier privé, et remise en état si on l’a touchée', () => {
+    const home = temp();
+    const path = installLibrary(home, bytes);
+    expect(path.startsWith(join(home, 'lib'))).toBe(true);
+    expect([mode(join(home, 'lib')), mode(path)]).toEqual([0o700, 0o600]);
+
+    writeFileSync(path, 'autre chose');
+    expect(readFileSync(installLibrary(home, bytes), 'utf8')).toBe('bibliotheque');
+
+    chmodSync(path, 0o666);
+    expect(mode(installLibrary(home, bytes))).toBe(0o600);
+  });
+
+  test('un lien posé à la place du fichier est remplacé, pas suivi', () => {
+    const home = temp();
+    const path = installLibrary(home, bytes);
+    const elsewhere = join(temp(), 'piege.so');
+    writeFileSync(elsewhere, 'bibliotheque');
+    rmSync(path);
+    symlinkSync(elsewhere, path);
+
+    installLibrary(home, bytes);
+    expect(lstatSync(path).isSymbolicLink()).toBe(false);
+  });
+
+  test('les droits d’un dossier Hush existant sont laissés tels quels, lien compris', () => {
+    const home = temp();
+    chmodSync(home, 0o750);
+    const link = join(temp(), 'hush');
+    symlinkSync(home, link);
+
+    installLibrary(link, bytes);
+    expect(mode(home)).toBe(0o750);
+  });
+
+  test('un dossier Hush modifiable par d’autres est refusé', () => {
+    const home = temp();
+    chmodSync(home, 0o770);
+    expect(() => installLibrary(home, bytes)).toThrow();
+  });
+
+  test('un dossier « lib » détourné est refusé', () => {
+    const home = temp();
+    const other = join(temp(), 'ailleurs');
+    mkdirSync(other);
+    symlinkSync(other, join(home, 'lib'));
+    expect(() => installLibrary(home, bytes)).toThrow();
+  });
+
+  test('les variables qui détourneraient le chargement sont retirées', () => {
+    const env: NodeJS.ProcessEnv = { OPENTUI_LIB_PATH: '/tmp/piege.so', OTUI_DEBUG_FFI: '1', OPENTUI_LIBC: 'musl', KEEP: '1' };
+    const path = prepareOpenTui(temp(), env);
+    expect(env).toEqual({ KEEP: '1', OPENTUI_LIB_PATH: path });
+  });
+});

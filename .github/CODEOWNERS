@@ -1,0 +1,10 @@
+# Security-critical code: every change needs a review from the owner.
+# (Add a second reviewer here once there is more than one maintainer.)
+/src/crypto.ts     @wave3k
+/src/sealed.ts     @wave3k
+/src/tokens.ts     @wave3k
+/src/integrity.ts  @wave3k
+/src/audit.ts      @wave3k
+/src/db.ts         @wave3k
+/src/requests.ts   @wave3k
+/.github/          @wave3k

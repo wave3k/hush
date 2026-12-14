@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Hush's session daemon under a dedicated service account, so that an agent
+# running under another account cannot write the vault file. See THREAT-MODEL.md.
+#
+# Tested on Ubuntu 24.04 / systemd 255 (2026-11-21): service start, restart,
+# SIGKILL recovery, clean stop, and the boundary itself (another account gets
+# "Permission denied" reading, writing, listing the directory and opening the
+# socket). A full machine reboot was not run on the test host, because it hosted
+# unrelated services; `systemctl restart` and re-enable were.
+#
+# Setup (as root):
+#   useradd --system --home-dir /var/lib/hush --shell /usr/sbin/nologin hush
+#   install -d -m 0700 -o hush -g hush /var/lib/hush
+#   sudo -u hush env HUSH_HOME=/var/lib/hush /usr/local/bin/hush init
+#   install -m 0644 contrib/systemd/hush.service /etc/systemd/system/hush.service
+#   systemctl daemon-reload && systemctl enable --now hush
+#
+# The vault must exist before the first start: the daemon creates its socket but
+# has nothing to unlock otherwise (`hush init` above does that).
+#
+# Humans and agents reach the vault over SSH, as the `hush` account or through a
+# token; the socket is 0600 and belongs to `hush` on purpose.
+
+[Unit]
+Description=Hush session daemon
+Documentation=https://github.com/wave3k/hush/blob/main/THREAT-MODEL.md
+After=network.target
+
+[Service]
+User=hush
+Group=hush
+Environment=HUSH_HOME=/var/lib/hush
+ExecStart=/usr/local/bin/hush __broker
+# on-failure only: `hush daemon stop` and `systemctl stop` must stay stopped.
+Restart=on-failure
+RestartSec=2s
+# Creates /var/lib/hush (0700) owned by the service account. Kept explicit even
+# though setup does it, so a fresh unit file is self-sufficient.
+StateDirectory=hush
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# Redundant with StateDirectory under ProtectSystem=strict, verified harmless,
+# and it keeps the unit working if StateDirectory is ever dropped.
+ReadWritePaths=/var/lib/hush
+
+[Install]
+WantedBy=multi-user.target

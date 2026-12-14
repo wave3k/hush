@@ -1,0 +1,24 @@
+Hush
+Copyright (C) 2026 Enzo dev et les contributeurs de Hush
+
+Ce programme est un logiciel libre : GNU Affero General Public License,
+version 3 ou ultérieure (AGPL-3.0-or-later). Voir LICENSE.
+La documentation (fichiers .md) est publiée sous CC BY 4.0.
+Le nom « Hush » et le logo ne sont pas couverts par ces licences : voir TRADEMARK.md.
+
+Composants tiers
+----------------
+
+hash-wasm 4.13.0 — MIT — Copyright (c) 2020 Dani Biró
+  https://github.com/Daninet/hash-wasm
+  Utilisé pour Argon2id.
+
+OpenTUI 0.9.5 — MIT — https://github.com/anomalyco/opentui
+  Nouvelle TUI expérimentale. Sa bibliothèque native, copiée dans ~/.hush/lib à
+  l'exécution, contient des composants sous d'autres licences, dont FFmpeg
+  (LGPL-2.1-ou-ultérieure). Les textes complets et l'adresse des sources sont
+  joints à chaque publication (THIRD-PARTY-LICENSES.txt).
+
+Bun — MIT (avec des composants sous d'autres licences, dont JavaScriptCore sous
+  LGPL-2) — https://bun.sh/docs/project/licensing
+  Le binaire compilé (`bun build --compile`) embarque le runtime Bun.

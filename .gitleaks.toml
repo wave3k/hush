@@ -1,0 +1,8 @@
+# Default gitleaks rules, plus one exception: the demo vault script contains
+# fake secrets on purpose (names and values say so: FAKE, demo, test).
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake demo secrets in the demo vault script"
+paths = ['''scripts/seed-demo\.ts''']

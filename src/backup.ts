@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { t } from './i18n.ts';
+import { Database } from 'bun:sqlite';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdtempSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { appendAudit, readAudit, type AuditActor, type AuditState } from './audit.ts';
+import { inspectVault } from './doctor.ts';
+import { getMetaText, openDb, readMeta } from './db.ts';
+import { HushError } from './errors.ts';
+import { checkIntegrity, type IntegrityState } from './integrity.ts';
+import { ensureHome } from './paths.ts';
+import { describeToken, listTokensFull, type TokenSummary } from './tokens.ts';
+import { unlockVault, type VaultContext } from './vault.ts';
+
+/*
+ * Sauvegardes
+ *
+ * Une sauvegarde est une copie du fichier du coffre, déjà chiffré : elle ne
+ * contient rien en clair de plus que le coffre lui-même. Elle est faite par
+ * « VACUUM INTO », qui donne un instantané cohérent même pendant qu'un agent
+ * écrit, puis aussitôt relue avec la VMK : sceau d'intégrité, chaque item et
+ * chaque version, journal. Une sauvegarde qui ne se relit pas est un échec.
+ *
+ * La configuration du poste (contextes, préférences) n'en fait pas partie : elle
+ * ne contient aucun secret et se refait avec « hush connect ».
+ */
+
+export interface BackupCheck {
+  path: string;
+  bytes: number;
+  vault_id: string;
+  /** Dernière entrée du journal de la copie : à peu près la date de la sauvegarde. */
+  last_activity: number | null;
+  schema: number;
+  integrity: IntegrityState;
+  items: number;
+  unreadable: number;
+  audit: AuditState;
+  audit_entries: number;
+  healthy: boolean;
+}
+
+export interface BackupResult extends BackupCheck {
+  /** La destination est-elle sur le même disque que le coffre ? */
+  same_device: boolean;
+}
+
+export interface RestoreResult extends BackupCheck {
+  /** Copie du coffre remplacé, gardée par précaution. */
+  previous: string;
+  /** Jetons redevenus actifs : révoqués après la sauvegarde, ils revivent. */
+  active_tokens: TokenSummary[];
+}
+
+const stamp = (date = new Date()): string => {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+};
+
+export const defaultBackupPath = (home: string): string => join(home, 'backups', `hush-${stamp()}.db`);
+
+/** Instantané cohérent du coffre ouvert, hors transaction (SQLite l'exige). */
+function snapshot(db: Database, dest: string): void {
+  db.query('VACUUM INTO ?').run(dest);
+  try {
+    chmodSync(dest, 0o600);
+  } catch {
+    /* systèmes sans permissions POSIX */
+  }
+}
+
+/** Relit une copie avec une VMK déjà en main, sans rien y écrire. */
+function checkWithVmk(path: string, vmk: Uint8Array, expectedVaultId: string): BackupCheck {
+  const db = new Database(path, { readonly: true });
+  try {
+    const meta = readMeta(db);
+    if (meta.vaultId !== expectedVaultId) throw new HushError(t('la copie ne correspond pas à ce coffre'));
+    return summarize({ db, meta, vmk, path }, path);
+  } finally {
+    db.close();
+  }
+}
+
+function summarize(ctx: VaultContext, path: string): BackupCheck {
+  const report = inspectVault(ctx);
+  const audit = readAudit(ctx, { limit: 1 });
+  const unreadable = report.unreadable_items.length + report.unreadable_versions.length;
+  return {
+    path,
+    bytes: statSync(path).size,
+    vault_id: ctx.meta.vaultId,
+    last_activity: audit.entries[0]?.ts ?? null,
+    schema: ctx.meta.schema,
+    integrity: checkIntegrity(ctx),
+    items: report.items,
+    unreadable,
+    audit: audit.state,
+    audit_entries: audit.total,
+    healthy: report.integrity === 'ok' && unreadable === 0 && audit.state !== 'altéré',
+  };
+}
+
+/**
+ * Sauvegarde le coffre ouvert vers `dest` (qui ne doit pas exister) et la relit.
+ * Une copie illisible est supprimée : on ne laisse pas une fausse assurance.
+ */
+/** un lien symbolique redirigerait la copie vers un autre fichier. */
+function refuseSymlink(path: string, what: string): void {
+  try {
+    if (lstatSync(path).isSymbolicLink()) throw new HushError(t('{what} est un lien symbolique : {path}', { what, path }));
+  } catch (error) {
+    if (error instanceof HushError) throw error;
+    /* absent : rien à refuser */
+  }
+}
+
+export function createBackup(ctx: VaultContext, dest: string, actor: AuditActor): BackupResult {
+  const target = resolve(dest);
+  refuseSymlink(target, t('la destination de la sauvegarde'));
+  if (existsSync(target)) throw new HushError(t('{target} existe déjà — choisis un autre nom', { target }));
+  if (target === resolve(ctx.path)) throw new HushError(t('la sauvegarde ne peut pas remplacer le coffre'));
+  ensureHome(dirname(target));
+
+  // Le début est consigné avant la copie (la sauvegarde contient son entrée) ;
+  // la réussite, seulement une fois la copie relue.
+  appendAudit(ctx.db, { actor, action: 'backup.start', outcome: 'ok', detail: target }, ctx);
+  snapshot(ctx.db, target);
+
+  let check: BackupCheck;
+  try {
+    check = checkWithVmk(target, ctx.vmk, ctx.meta.vaultId);
+  } catch (error) {
+    rmSync(target, { force: true });
+    throw new HushError(t('sauvegarde illisible, supprimée : {v}', { v: error instanceof Error ? error.message : String(error) }));
+  }
+  if (!check.healthy) {
+    rmSync(target, { force: true });
+    throw new HushError(t('la copie ne passe pas la vérification (intégrité ou lisibilité) — lance « hush doctor »'));
+  }
+
+  appendAudit(ctx.db, { actor, action: 'backup', outcome: 'ok', detail: t('{target} · vérifiée', { target }) }, ctx);
+  return { ...check, same_device: statSync(target).dev === statSync(ctx.path).dev };
+}
+
+/**
+ * Vérifie une sauvegarde avec son mot de passe (celui en vigueur au moment de la
+ * sauvegarde). Travaille sur une copie temporaire : le fichier n'est pas touché.
+ */
+export async function verifyBackup(path: string, password: string): Promise<BackupCheck> {
+  const source = resolve(path);
+  if (!existsSync(source)) throw new HushError(t('aucun fichier {source}', { source }));
+
+  const dir = mkdtempSync(join(tmpdir(), 'hush-verify-'));
+  try {
+    const copy = join(dir, 'vault.db');
+    copyFileSync(source, copy);
+    const db = openDb(copy);
+    try {
+      if (!getMetaText(db, 'vault.id')) throw new HushError(t("{source} n'est pas un coffre Hush", { source }));
+      const ctx = await unlockVault(db, copy, password);
+      try {
+        return { ...summarize(ctx, copy), path: source, bytes: statSync(source).size };
+      } finally {
+        ctx.vmk.fill(0);
+      }
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Remplace le coffre par une sauvegarde vérifiée. Le coffre actuel est d'abord
+ * copié à côté (« vault.db.avant-restauration-… »), puis la restauration est
+ * consignée dans le journal du coffre restauré. Le démon doit être arrêté.
+ */
+export async function restoreBackup(vaultFile: string, backup: string, password: string): Promise<RestoreResult> {
+  const target = resolve(vaultFile);
+  const source = resolve(backup);
+  refuseSymlink(source, t('la sauvegarde à restaurer'));
+  refuseSymlink(target, t('le fichier du coffre'));
+  if (!existsSync(source)) throw new HushError(t('aucun fichier {source}', { source }));
+  // Machine neuve : le dossier du coffre n'existe pas encore.
+  ensureHome(dirname(target));
+
+  // On copie d'abord, puis on vérifie et on installe cette copie-là : le fichier
+  // restauré est exactement celui qui a été vérifié, même si la sauvegarde
+  // change entre-temps.
+  const incoming = `${target}.restauration`;
+  refuseSymlink(incoming, t('le fichier temporaire de restauration'));
+  copyFileSync(source, incoming);
+  try {
+    chmodSync(incoming, 0o600);
+  } catch {
+    /* systèmes sans permissions POSIX */
+  }
+  let check: BackupCheck;
+  try {
+    check = { ...(await verifyBackup(incoming, password)), path: source };
+  } catch (error) {
+    rmSync(incoming, { force: true });
+    throw error;
+  }
+  if (!check.healthy) {
+    rmSync(incoming, { force: true });
+    throw new HushError(t('la sauvegarde ne passe pas la vérification — restauration annulée'));
+  }
+
+  let previous = '';
+  if (existsSync(target)) {
+    previous = `${target}.avant-restauration-${stamp()}`;
+    const current = openDb(target, { allowNewer: true });
+    try {
+      snapshot(current, previous);
+    } finally {
+      current.close();
+    }
+  }
+
+  // Remplacement : on écarte d'abord l'ancien fichier sous un autre nom, puis
+  // on supprime son WAL/SHM (un WAL périmé appliqué au nouveau fichier le
+  // corromprait), puis on installe le nouveau. Chaque étape est atomique, et un
+  // arrêt au milieu laisse l'ancien coffre intact sous `<coffre>.remplace-<pid>`
+  // (à renommer à la main) plutôt qu'amputé de son WAL.
+  const aside = `${target}.remplace-${process.pid}`;
+  if (existsSync(target)) renameSync(target, aside);
+  try {
+    for (const suffix of ['-wal', '-shm']) {
+      if (existsSync(target + suffix)) unlinkSync(target + suffix);
+    }
+    renameSync(incoming, target);
+  } catch (error) {
+    // Rien n'est perdu : l'ancien coffre est intact sous `aside`.
+    if (!existsSync(target) && existsSync(aside)) renameSync(aside, target);
+    rmSync(incoming, { force: true });
+    throw error;
+  }
+  if (existsSync(aside)) rmSync(aside, { force: true });
+  try {
+    chmodSync(target, 0o600);
+  } catch {
+    /* systèmes sans permissions POSIX */
+  }
+
+  const db = openDb(target);
+  try {
+    const ctx = await unlockVault(db, target, password);
+    try {
+      appendAudit(
+        db,
+        { actor: { kind: 'local' }, action: 'restore-backup', outcome: 'ok', detail: resolve(backup) },
+        ctx,
+      );
+      const activeTokens = listTokensFull(ctx)
+        .map(describeToken)
+        .filter((token) => token.status === 'actif');
+      return { ...check, previous, active_tokens: activeTokens };
+    } finally {
+      ctx.vmk.fill(0);
+    }
+  } finally {
+    db.close();
+  }
+}

@@ -1,0 +1,119 @@
+name: Release
+
+# Built from the tag, in CI, never from a workstation: one machine per platform
+# builds and tests its own binary, then one job publishes them all with
+# SHA256SUMS, an SBOM and a build provenance attestation.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x64, os: ubuntu-latest, asset: hush-linux-x64 }
+          - { name: Linux arm64, os: ubuntu-24.04-arm, asset: hush-linux-arm64 }
+          - { name: macOS arm64, os: macos-15, asset: hush-darwin-arm64 }
+          - { name: macOS x64, os: macos-15-intel, asset: hush-darwin-x64 }
+          - { name: Windows x64, os: windows-latest, asset: hush-windows-x64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bun run build
+      - name: Name the binary
+        shell: bash
+        run: |
+          mkdir release
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          "./dist/hush$ext" --version
+          cp "dist/hush$ext" "release/${{ matrix.asset }}$ext"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: release/*
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: hush-*
+          path: release
+          merge-multiple: true
+      - name: Checksums and licenses
+        run: |
+          chmod +x release/hush-linux-* release/hush-darwin-* 2>/dev/null || true
+          bun scripts/third-party.ts release/THIRD-PARTY-LICENSES.txt
+          cd release
+          sha256sum hush-* > SHA256SUMS
+          cat SHA256SUMS
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          output-file: release/hush.spdx.json
+          upload-artifact: false
+      # Attestations are not available for user-owned private repositories;
+      # the step switches itself on once the repository is public.
+      - if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/hush-*
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # A tag carrying a suffix (v0.1.0-rc1, v0.1.0-beta2) is a pre-release:
+          # it must not be served as the stable download to every user.
+          case "$TAG" in
+            v*-*) PRE="--prerelease" ;;
+            *)    PRE="" ;;
+          esac
+          # The notes come from CHANGELOG.md, not from the commit list: a release
+          # page has to say what changed for a user, not which commits landed.
+          VERSION="${TAG#v}"
+          if grep -q "^## \[$VERSION\]" CHANGELOG.md; then
+            awk -v v="## [$VERSION]" '
+              index($0, v) == 1 { inside = 1; next }
+              inside && /^## \[/ { exit }
+              inside { print }
+            ' CHANGELOG.md > /tmp/NOTES.md
+          fi
+          if [ -s /tmp/NOTES.md ]; then
+            gh release create "$TAG" release/* --title "Hush $VERSION" --notes-file /tmp/NOTES.md --verify-tag $PRE
+          else
+            gh release create "$TAG" release/* --title "Hush $VERSION" --generate-notes --verify-tag $PRE
+          fi

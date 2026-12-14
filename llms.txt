@@ -1,0 +1,79 @@
+# Hush
+
+> Hush is a self-hosted secrets vault for humans and for their AI agents. One binary, one encrypted file on a machine you own, no cloud. By default an agent can read nothing: a human grants access to named secrets, for a limited time and number of uses, and every read is written to an audit log. Hush is not audited yet.
+
+This file tells an AI agent how to use a Hush vault that a human has set up. Hush is a command-line tool (`hush`) and an MCP server (`hush mcp`). Output is JSON with `--json`. Errors go to stderr with a non-zero exit code; exit code 2 means access was refused.
+
+## If you are an agent: how to get a secret
+
+1. Check what you are allowed to read. With a token in `HUSH_TOKEN`:
+   - `hush whoami` shows what the token covers: tags, types, expiry, remaining uses and the secret names. It does not use up a use.
+   - `hush list --json` lists the secrets you can reach (names, types, tags; never values).
+2. **Prefer `hush exec`.** `hush exec --item <name> --env VAR -- <command>` runs the command with the secret in the environment variable `VAR` (or on its standard input with `--stdin`). The value never reaches you, your logs or your context, and Hush never writes it to disk. Use it whenever the secret is only needed to run something: an API call, a deploy, a login. The command itself can still print what it receives, so do not run commands that echo the variable.
+3. Read the value only if you must see it: `hush get <name> --json` puts it in the `value` field. Each read counts against the token's quota and is logged, exactly like `exec`.
+4. No token, or the secret is outside your scope: ask the human instead of guessing.
+   - `hush get <name> --wait 120 --reason "why you need it"` (this works on a remote vault too) files an access request and waits up to 120 seconds for the human to approve or deny. It exits with code 2 if the request is denied or the wait runs out.
+   - Through MCP, call `hush_request_access` (or `hush_get_secret`, which creates the request for you).
+5. If access is denied, stop and tell the human what you needed and why. Do not retry in a loop, and do not look for another way around the refusal.
+
+An access you are given is ordinary and limited: a scope (one secret or one tag), an expiry (10 minutes by default) and a number of uses (1 by default for one secret). When it ends, ask again.
+
+## Rules
+
+- Never ask the human for the master password or the recovery key, and never type them. You do not need them.
+- Without a token, `hush` can wait on standard input for the master password. If a command seems stuck waiting for input, cancel it, do not type anything, and ask the human for a token or an approval.
+- Never read, copy or modify the vault file (`~/.hush/vault.db`) or the files next to it. Go through the `hush` command or MCP.
+- Never put a secret value in a prompt, a log, a commit, a file, a URL or a command line. `--value <v>` on `hush add` stays visible in `ps` and shell history; use `--value-stdin`.
+- `hush check <name>` sends a GitHub token to `api.github.com` to see whether it is valid. It is the only command that sends a secret off the machine; use it only when the human asked for it.
+- A token is a secret too: keep it in the environment, not in files.
+
+## MCP server
+
+`hush mcp` starts a Model Context Protocol server over standard input and output (JSON-RPC, one message per line). Add it to an MCP client, for example Claude Code: `claude mcp add hush -- hush mcp`. When the default vault is on another machine (`hush use <name>`, set up with `hush connect`), the server still runs here and reads that vault over SSH: access requests are filed there and the human approves them from this machine (`hush approve`, or the terminal interface). `hush_exec` always runs its command here, never on the vault machine. A token created on the remote vault works through `HUSH_TOKEN`. To run the server on the vault machine itself instead, use `ssh <host> hush mcp` (then `hush_exec` is off unless `HUSH_MCP_EXEC=1`).
+
+Tools:
+
+- `hush_status`: how access works here (token or requests), the grants you hold, pending requests, and whether `hush_exec` is on.
+- `hush_list`: the secrets you can reach right now. Names, types and tags, never values.
+- `hush_exec`: **prefer this one.** Runs a command with the secret in an environment variable (`env_name`, default the secret's name in capitals) or on standard input (`stdin: true`), and returns `exit_code`, `stdout` and `stderr` with the value masked. `command` is a list (the program, then its arguments); there is no shell, so no `|`, `&&` or `$VAR`. It waits up to `timeout_seconds` (60 by default). Without access it files a request, like `hush_get_secret`. Masking is best effort: a command that transforms the value (reversed, encrypted, cut in pieces) gets it through, so do not make the command print the variable. Over SSH (`ssh <host> hush mcp`) the tool is off unless the human set `HUSH_MCP_EXEC=1` on the server, because it runs commands on the vault machine.
+- `hush_get_secret`: the value of a secret, for when you have to read it. If it is only needed to run a command, use `hush_exec`. Without access it files a request and waits for the human's decision (60 seconds by default, 600 at most), or answers "pending" so you can call again.
+- `hush_request_access`: ask for a secret (`item`) or a tag (`tag`), with a short justification.
+- `hush_list_grants`: your requests since the server started, the accesses granted and their remaining uses.
+
+With `HUSH_TOKEN` set in the server's environment, the token is used directly within its scope. Outside it, you have to ask. The human approves in the Hush terminal interface or with `hush approve <id>`.
+
+## Commands an agent may use
+
+- `hush whoami`: what the current token covers.
+- `hush list [--tag <tag>] --json`: reachable secrets, without values.
+- `hush exec --item <name> --env VAR -- <command>`: **first choice**, run a command with a secret, without printing it. Add `--wait <seconds>` to ask a human when you have no access.
+- `hush get <name> --json`: one secret, when you must read the value. Add `--wait <seconds> --reason "<why>"` to ask a human when you have no access.
+- `hush mcp`: the MCP server.
+- `hush version`: the installed version.
+
+Commands that create, change or delete secrets, tokens and backups (`add`, `edit`, `rm`, `token`, `backup`, `restore-backup`, `passwd`, `recover`) are for the human.
+
+## Auditing an exported log
+
+A human can export the audit log to a JSON file (`hush audit --out audit.json`, or `e` in the Audit tab of the terminal interface) and hand it to you to audit. The file has no secret value, only names, identifiers, actors and outcomes. Fields:
+
+- `schema`: `hush.audit-export/1`. `context`, `exported_at`, `hush_version`, `filters`.
+- `integrity`: `state` is `ok`, `altéré` (tampered) or `absent` (empty log). `problems` lists what failed. `unanchored` counts recent entries not yet covered by the integrity check; they are the ones someone with write access to the file could have added or removed unnoticed.
+- `summary`: counts by `by_outcome` (`ok`, `denied`, `error`), `by_actor` (`local`, `session`, `remote`, `token`, `agent`) and `by_action`, plus `not_ok`.
+- `entries`: oldest first. Each has `seq`, `time` (ISO 8601), `actor`, `action`, `item` (`id`, `name`), `outcome`, `detail` and `anchored`.
+
+What to look for: `integrity.state` other than `ok`; gaps or repeats in `seq`; bursts of `denied` from one `actor`; a token or agent reading many different secrets in a short time; reads of secrets an actor should have no reason to touch; activity at odd hours; entries with `anchored: false` that do not match what the human remembers. Report what you find with the `seq` numbers, and do not conclude that something is fine from a file whose `integrity.state` is not `ok`.
+
+## Docs
+
+- [README](https://github.com/wave3k/hush/blob/main/README.md): what Hush is, install and quick start.
+- [Threat model](https://github.com/wave3k/hush/blob/main/THREAT-MODEL.md): what Hush protects and what it does not, including agents that run under the same account as the vault.
+- [Design notes](https://github.com/wave3k/hush/blob/main/docs/DESIGN.md): agent tokens, the approval flow and the key hierarchy.
+- [Deploying as a service](https://github.com/wave3k/hush/blob/main/docs/DEPLOY.md): running the vault under its own account so an agent cannot write the vault file.
+- [Security policy](https://github.com/wave3k/hush/blob/main/SECURITY.md): how to report a vulnerability.
+- [Changelog](https://github.com/wave3k/hush/blob/main/CHANGELOG.md): what changed in each release.
+
+## Optional
+
+- [Testing guide](https://github.com/wave3k/hush/blob/main/TESTING.md): a step-by-step walkthrough on a throwaway vault.
+- [French README](https://github.com/wave3k/hush/blob/main/README.fr.md)

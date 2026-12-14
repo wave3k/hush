@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Runs `hush backup auto` once a day.
+#
+# Why a timer and not a cron entry: systemd catches up on a missed run after a
+# reboot (Persistent=true), keeps the output in the journal, and the schedule is
+# visible with `systemctl list-timers`. A laptop that was asleep at 03:17 still
+# gets its backup when it wakes.
+#
+# Setup: see hush-backup.service. Then:
+#   systemctl enable --now hush-backup.timer
+#   systemctl list-timers hush-backup.timer
+#
+# To run it now without waiting:
+#   systemctl start hush-backup.service
+
+[Unit]
+Description=Daily Hush cold backup
+Documentation=https://github.com/wave3k/hush/blob/main/docs/DEPLOY.md
+
+[Timer]
+# A fixed hour, off the round numbers so it does not collide with the rest of a
+# homelab's cron jobs. RandomizedDelaySec spreads a fleet of machines out.
+OnCalendar=*-*-* 03:17:00
+RandomizedDelaySec=30min
+# A run missed while the machine was off happens at the next boot, once.
+Persistent=true
+Unit=hush-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,28 @@
+{
+  "name": "hush",
+  "version": "0.2.1",
+  "description": "Coffre de secrets auto-hébergé, pensé pour les humains et pour leurs agents.",
+  "type": "module",
+  "bin": {
+    "hush": "./src/main.ts"
+  },
+  "scripts": {
+    "dev": "bun run src/main.ts",
+    "start": "bun run src/main.ts",
+    "build": "bun scripts/build.ts",
+    "test": "bun scripts/test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opentui/core": "0.9.5",
+    "hash-wasm": "^4.13.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  },
+  "license": "AGPL-3.0-or-later",
+  "engines": {
+    "bun": ">=1.4.4"
+  }
+}

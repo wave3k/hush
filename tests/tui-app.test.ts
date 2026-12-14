@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * Premier test de comportement de `TuiApp` : les gardes de taille et le survol
+ * ne demandent pas de TTY, seulement un état et une taille injectés.
+ */
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ClipboardGuard } from '../src/clipboard.ts';
+import { TERMINAL_RESTORE, TuiApp } from '../src/tui/app.ts';
+import { emptyFields, type Hit, type ViewState } from '../src/tui/state.ts';
+import { getLocale, setLocale } from '../src/i18n.ts';
+import { loadConfig, upsertContext } from '../src/config.ts';
+import { removeDir } from './support/rm.ts';
+
+const dirs: string[] = [];
+const tempHome = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'hush-app-'));
+  dirs.push(dir);
+  return dir;
+};
+
+// L'app redessine l'écran sur stdout : on le coupe pour ne pas noyer la sortie des tests.
+const realWrite = process.stdout.write;
+beforeEach(() => {
+  process.stdout.write = (() => true) as typeof process.stdout.write;
+});
+
+afterEach(() => {
+  process.stdout.write = realWrite;
+  for (const dir of dirs.splice(0)) removeDir(dir);
+});
+
+interface Internals {
+  state: ViewState;
+  zones: Array<{ hit: Hit; x: number; y: number; w: number; h: number }>;
+  handleKey(key: string): void;
+  lockNow(): void;
+  handleMouse(mouse: {
+    button: number;
+    x: number;
+    y: number;
+    motion: boolean;
+    modified: boolean;
+    release: boolean;
+  }): void;
+}
+
+const internals = (app: TuiApp): Internals => app as unknown as Internals;
+
+/** La taille vient de `process.stdout` : on l'injecte le temps du test. */
+function withSize(cols: number, rows: number, run: () => void): void {
+  const out = process.stdout as typeof process.stdout & { columns?: number; rows?: number };
+  const oldCols = Object.getOwnPropertyDescriptor(out, 'columns');
+  const oldRows = Object.getOwnPropertyDescriptor(out, 'rows');
+
+  Object.defineProperty(out, 'columns', { value: cols, configurable: true });
+  Object.defineProperty(out, 'rows', { value: rows, configurable: true });
+  try {
+    run();
+  } finally {
+    if (oldCols) Object.defineProperty(out, 'columns', oldCols);
+    else Reflect.deleteProperty(out, 'columns');
+    if (oldRows) Object.defineProperty(out, 'rows', oldRows);
+    else Reflect.deleteProperty(out, 'rows');
+  }
+}
+
+describe('TuiApp : réglages', () => {
+  test('la langue bascule et se persiste dans la config', () => {
+    const home = tempHome();
+    const app = new TuiApp(home);
+    const inner = internals(app);
+    inner.state.screen = 'settings';
+    inner.state.settingsSel = 2;
+    inner.state.settings.lang = 'fr';
+    try {
+      setLocale('fr');
+      withSize(120, 30, () => inner.handleKey('right'));
+      expect(getLocale()).toBe('en');
+      expect(loadConfig(home).preferences.lang).toBe('en');
+      expect(String(inner.state.settings.lang)).toBe('en');
+    } finally {
+      setLocale('fr');
+    }
+  });
+});
+
+describe('TuiApp : renommer un coffre', () => {
+  const entry = {
+    name: 'vps',
+    target: 'ssh://vps.example.com',
+    clientId: 'client-test',
+    label: 'test',
+    fingerprint: 'chat-bleu',
+  };
+
+  test('r ouvre la modale sur un coffre distant, Entrée renomme', () => {
+    const home = tempHome();
+    upsertContext(home, entry, true);
+    const app = new TuiApp(home);
+    const inner = internals(app);
+    inner.state.screen = 'contexts';
+    inner.state.contexts = (app as unknown as { client: { contexts(): never[] } }).client.contexts();
+    inner.state.ctxSel = 1;
+
+    withSize(120, 30, () => {
+      inner.handleKey('r');
+      expect(inner.state.modal?.kind).toBe('rename');
+      for (let i = 0; i < 3; i += 1) inner.handleKey('backspace');
+      for (const letter of 'pc') inner.handleKey(letter);
+      inner.handleKey('enter');
+    });
+
+    expect(inner.state.modal).toBeNull();
+    expect(Object.keys(loadConfig(home).vaults)).toEqual(['pc']);
+    expect(loadConfig(home).default).toBe('pc');
+    expect(inner.state.contexts.map((row) => row.name)).toEqual(['local', 'pc']);
+  });
+
+  test('le coffre de ce poste ne se renomme pas ; un nom pris reste dans la modale', () => {
+    const home = tempHome();
+    upsertContext(home, entry, true);
+    upsertContext(home, { ...entry, name: 'maison' }, false);
+    const app = new TuiApp(home);
+    const inner = internals(app);
+    inner.state.screen = 'contexts';
+    inner.state.contexts = (app as unknown as { client: { contexts(): never[] } }).client.contexts();
+
+    withSize(120, 30, () => {
+      inner.state.ctxSel = 0;
+      inner.handleKey('r');
+      expect(inner.state.modal).toBeNull();
+
+      inner.state.ctxSel = 1;
+      inner.handleKey('r');
+      for (let i = 0; i < 3; i += 1) inner.handleKey('backspace');
+      for (const letter of 'maison') inner.handleKey(letter);
+      inner.handleKey('enter');
+    });
+
+    expect(inner.state.modal?.kind).toBe('rename');
+    expect(String((inner.state.modal as { error?: string }).error)).toContain('déjà pris');
+    expect(Object.keys(loadConfig(home).vaults)).toEqual(['vps', 'maison']);
+  });
+});
+
+describe('TuiApp : seuil et survol', () => {
+  test('sous 56 × 15, aucune touche ne remplit une modale invisible', () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app);
+    inner.state.screen = 'main';
+    inner.state.unlocked = true;
+
+    withSize(50, 14, () => inner.handleKey('n'));
+    expect(inner.state.modal).toBeNull();
+
+    withSize(120, 30, () => inner.handleKey('n'));
+    expect(inner.state.modal?.kind).toBe('form');
+  });
+
+  test('ctrl+l ferme et vide une modale avant de verrouiller', () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app);
+    inner.state.screen = 'main';
+    inner.state.unlocked = true;
+
+    let locked = false;
+    inner.lockNow = () => {
+      locked = true;
+    };
+
+    withSize(120, 30, () => inner.handleKey('n'));
+    const modal = inner.state.modal;
+    expect(modal?.kind).toBe('form');
+    if (modal?.kind === 'form') modal.fields.value = 'secret';
+
+    withSize(120, 30, () => inner.handleKey('ctrl+l'));
+    expect(locked).toBe(true);
+    expect(inner.state.modal).toBeNull();
+    if (modal?.kind === 'form') expect(modal.fields.value).toBe('');
+  });
+
+  test('verrouillé, une modale résiduelle est vidée avant de recevoir une touche', () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app);
+    inner.state.screen = 'main';
+    inner.state.unlocked = false;
+    const fields = { ...emptyFields(), value: 'secret' };
+    inner.state.modal = { kind: 'form', mode: 'add', fields, focus: 0 };
+
+    withSize(120, 30, () => inner.handleKey('a'));
+    expect(fields.value).toBe('');
+    expect((inner.state.modal as { kind: string } | null)?.kind).toBe('unlock');
+  });
+
+  test('la sortie efface l’écran normal avant de quitter l’écran alterné', () => {
+    expect(TERMINAL_RESTORE).toContain('\x1b[2J');
+    expect(TERMINAL_RESTORE.indexOf('\x1b[2J')).toBeLessThan(TERMINAL_RESTORE.indexOf('\x1b[?1049l'));
+  });
+
+  test('quitter pendant une copie attend qu’elle arrive, la retire, puis sort', async () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app);
+    const cleared: string[] = [];
+    const guard = new ClipboardGuard(60, (secret) => (cleared.push(secret), true));
+    Object.assign(app, { clipboard: guard });
+    let finish: () => void = () => undefined;
+    const written = new Promise<void>((resolve) => (finish = resolve));
+    void guard.copy('s3cr3t', async () => (await written, true));
+
+    const realExit = process.exit;
+    const exits: number[] = [];
+    process.exit = ((code: number) => void exits.push(code)) as typeof process.exit;
+    try {
+      withSize(120, 30, () => inner.handleKey('ctrl+c'));
+      expect(exits).toEqual([]);
+      finish();
+      await guard.settle();
+      await Bun.sleep(0);
+      expect([cleared, exits]).toEqual([['s3cr3t'], [0]]);
+    } finally {
+      process.exit = realExit;
+    }
+  });
+
+  test('le mouvement de souris allume la cible sans cliquer', () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app);
+    inner.zones = [{ hit: { action: 'tab', key: 'secrets' }, x: 2, y: 1, w: 9, h: 1 }];
+
+    withSize(120, 30, () => {
+      inner.handleMouse({ button: 35, x: 3, y: 1, motion: true, modified: false, release: false });
+    });
+
+    expect(inner.state.hover).toEqual({ action: 'tab', key: 'secrets' });
+    // Un mouvement n'agit pas : pas de modale, pas de changement d'écran.
+    expect(inner.state.modal).toBeNull();
+    expect(inner.state.screen).toBe('main');
+
+    // Sortir de la zone éteint la cible.
+    withSize(120, 30, () => {
+      inner.handleMouse({ button: 35, x: 40, y: 1, motion: true, modified: false, release: false });
+    });
+    expect(inner.state.hover).toBeNull();
+  });
+});
+
+describe('TuiApp : les onglets répondent au clavier sur tous les écrans', () => {
+  // Régression : `t`/`c`/`p`/`a`/`s`/`?` n'étaient câblés que depuis la liste
+  // principale. Depuis le détail ou le journal, l'onglet restait dessiné et
+  // cliquable, mais la touche ne faisait rien — il fallait `esc` d'abord.
+  const screens = ['detail', 'audit', 'tokens', 'clients'] as const;
+
+  for (const screen of screens) {
+    test(`depuis ${screen}, chaque touche d'onglet ouvre son écran`, () => {
+      const cases: Array<[string, string]> = [
+        ['t', 'tokens'],
+        ['c', 'contexts'],
+        ['p', 'clients'],
+        ['a', 'audit'],
+        ['s', 'settings'],
+        ['?', 'help'],
+      ];
+      for (const [key, expected] of cases) {
+        const app = new TuiApp(tempHome());
+        const inner = internals(app);
+        inner.state.unlocked = true;
+        inner.state.screen = screen;
+        withSize(120, 30, () => inner.handleKey(key));
+        // `expected` est un littéral de test : le type de `screen` s'élargit trop.
+        expect(inner.state.screen as string).toBe(expected);
+      }
+    });
+  }
+
+  test('dans les contextes, `a` garde son sens local (créer un coffre)', () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app);
+    inner.state.unlocked = true;
+    inner.state.screen = 'contexts';
+    inner.state.contexts = [{ name: 'local', target: 'local', fingerprint: '—', default: true, current: true, remote: false }];
+    withSize(120, 30, () => inner.handleKey('a'));
+    // `a` ouvre la modale de création, il ne saute pas au journal.
+    expect(inner.state.screen).toBe('contexts');
+    expect(inner.state.modal?.kind).toBe('init');
+  });
+});
+
+describe('TuiApp : le choix de l’accueil', () => {
+  const entry = { name: 'vps', target: 'ssh://vps.example.com', clientId: 'client-test', label: 'test', fingerprint: 'chat-bleu' };
+
+  test('ne change que la session : le coffre par défaut des agents reste le même', () => {
+    const home = tempHome();
+    // Le coffre par défaut est « local » ; « vps » est connu mais pas par défaut.
+    upsertContext(home, entry, false);
+    expect(loadConfig(home).default).toBe('local');
+
+    const app = new TuiApp(home);
+    const inner = internals(app) as unknown as { chooseHome(index: number): void; state: ViewState };
+    inner.state.contexts = (app as unknown as { client: { contexts(): never[] } }).client.contexts();
+    const index = inner.state.contexts.findIndex((row) => row.name === 'vps');
+
+    const previous = process.env.HUSH_SSH_BIN;
+    process.env.HUSH_SSH_BIN = '/bin/false'; // la suite de l'ouverture tente un ssh : il échoue vite
+    try {
+      inner.chooseHome(index);
+    } finally {
+      if (previous === undefined) delete process.env.HUSH_SSH_BIN;
+      else process.env.HUSH_SSH_BIN = previous;
+    }
+
+    expect(inner.state.context).toBe('vps');
+    expect(loadConfig(home).default).toBe('local');
+  });
+
+  test('Entrée dans l’écran des coffres, elle, reste « hush use » : le défaut change', () => {
+    const home = tempHome();
+    upsertContext(home, entry, false);
+    const app = new TuiApp(home);
+    const inner = internals(app);
+    inner.state.screen = 'contexts';
+    inner.state.contexts = (app as unknown as { client: { contexts(): never[] } }).client.contexts();
+    inner.state.ctxSel = inner.state.contexts.findIndex((row) => row.name === 'vps');
+
+    const previous = process.env.HUSH_SSH_BIN;
+    process.env.HUSH_SSH_BIN = '/bin/false';
+    try {
+      withSize(120, 30, () => inner.handleKey('enter'));
+    } finally {
+      if (previous === undefined) delete process.env.HUSH_SSH_BIN;
+      else process.env.HUSH_SSH_BIN = previous;
+    }
+    expect(loadConfig(home).default).toBe('vps');
+  });
+});
