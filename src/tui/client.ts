@@ -38,6 +38,8 @@ import { inspectVault, type DoctorReport } from '../doctor.ts';
 import { mnemonicToEntropy, normalizeMnemonic } from '../mnemonic.ts';
 import {
   changeMasterPassword,
+  isProvisional,
+  setOwnerPassword,
   initVault,
   rotateRecoveryKey,
   unlockVault,
@@ -284,16 +286,30 @@ export class TuiClient {
     }
   }
 
-  async changePassword(current: string, next: string): Promise<void> {
+  /** Les mots de la nouvelle clé de secours si le coffre était provisoire, sinon null. */
+  async changePassword(current: string, next: string): Promise<string[] | null> {
     if (next === current) throw new HushError(t('le nouveau mot de passe est identique à l’actuel'));
-    await this.withLocalVault(async (db, path) => {
+    return this.withLocalVault(async (db, path) => {
       const ctx = await unlockVault(db, path, current);
       try {
-        await changeMasterPassword(ctx, next);
+        return await setOwnerPassword(ctx, next);
       } finally {
         ctx.vmk.fill(0);
       }
     });
+  }
+
+  /** Coffre local installé par un agent, dont le propriétaire n'a pas encore choisi le mot de passe. */
+  isProvisional(): boolean {
+    if (this.isRemote || !this.hasLocalVault) return false;
+    const db = openDb(vaultPath(this.home));
+    try {
+      return isProvisional(db);
+    } catch {
+      return false;
+    } finally {
+      db.close();
+    }
   }
 
   async recover(phrase: string, next: string, replaceKey: boolean): Promise<string[] | null> {

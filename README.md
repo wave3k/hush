@@ -147,6 +147,21 @@ eval "$(hush lock)"
 Write the recovery key down and keep it **off** the machine that holds the vault.
 For a throwaway vault while you try things, set `HUSH_HOME=/tmp/hush-test`.
 
+### Let an agent set it up
+
+An agent can install Hush and create the vault for you, with a password you
+will replace at once:
+
+```bash
+HUSH_PASSWORD=simple hush init --provisional   # or without HUSH_PASSWORD: three random words are printed
+```
+
+Until you pick your own, the vault refuses every write, and no recovery key is
+shown to anyone. Open `hush` and sign in with the provisional password: the TUI
+immediately asks you to choose your password, then shows your recovery key once
+(the one from the installation is replaced). `hush passwd` does the same from
+the command line.
+
 ### Give an agent access
 
 ```bash

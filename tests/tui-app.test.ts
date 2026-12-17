@@ -424,3 +424,50 @@ describe('TuiApp : nettoyer les jetons', () => {
     expect(inner.state.tokens).toHaveLength(1);
   });
 });
+
+describe('TuiApp : coffre provisoire (installé par un agent)', () => {
+  function provisional(changePassword: () => Promise<string[] | null>): Internals & { enforceOwnerPassword(known?: string): void } {
+    const inner = internals(new TuiApp(tempHome())) as Internals & { enforceOwnerPassword(known?: string): void };
+    inner.state.unlocked = true;
+    Object.assign(inner, {
+      client: { isProvisional: () => true, changePassword, items: async () => [], status: async () => null },
+    });
+    return inner;
+  }
+  const type = (inner: Internals, text: string) => {
+    for (const char of text) withSize(120, 30, () => inner.handleKey(char));
+  };
+
+  test('la première connexion ouvre le choix du mot de passe, ancien mot de passe prérempli', () => {
+    const inner = provisional(async () => null);
+    withSize(120, 30, () => inner.enforceOwnerPassword('simple'));
+    const modal = inner.state.modal as { kind: string; current: string; focus: number; forced?: boolean } | null;
+    expect(modal).toMatchObject({ kind: 'passwd', current: 'simple', focus: 1, forced: true });
+  });
+
+  test('Échap ne ferme pas la modale tant que le mot de passe n’est pas choisi', () => {
+    const inner = provisional(async () => null);
+    withSize(120, 30, () => inner.enforceOwnerPassword('simple'));
+    withSize(120, 30, () => inner.handleKey('esc'));
+    expect((inner.state.modal as { kind: string } | null)?.kind).toBe('passwd');
+  });
+
+  test('un coffre ordinaire n’impose rien', () => {
+    const inner = provisional(async () => null);
+    Object.assign(inner, { client: { isProvisional: () => false } });
+    withSize(120, 30, () => inner.enforceOwnerPassword('x'));
+    expect(inner.state.modal).toBeNull();
+  });
+
+  test('une fois choisi, la nouvelle clé de secours est montrée à son propriétaire', async () => {
+    const words = Array.from({ length: 24 }, (_, index) => `mot${index}`);
+    const inner = provisional(async () => words);
+    withSize(120, 30, () => inner.enforceOwnerPassword('simple'));
+    type(inner, 'un-vrai-mot-de-passe-long');
+    withSize(120, 30, () => inner.handleKey('enter'));
+    type(inner, 'un-vrai-mot-de-passe-long');
+    withSize(120, 30, () => inner.handleKey('enter'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(inner.state.modal).toMatchObject({ kind: 'recovery', words });
+  });
+});

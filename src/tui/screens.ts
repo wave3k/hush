@@ -2999,7 +2999,7 @@ function drawPasswd(cv: Canvas, modal: Extract<Modal, { kind: 'passwd' }>): void
   // ligne + filet plutôt que d'être coupés par la hauteur réduite.
   const framed = cv.height >= 24;
   const box = modalBox(cv, 56, framed ? 14 : 11);
-  modalTitle(cv, box, t('changer le mot de passe'));
+  modalTitle(cv, box, modal.forced ? t('choisis ton mot de passe') : t('changer le mot de passe'));
   const rows: Array<[string, string, number]> = [
     ['Actuel', modal.current, 0],
     [t('Nouveau'), modal.next, 1],
@@ -3012,7 +3012,7 @@ function drawPasswd(cv: Canvas, modal: Extract<Modal, { kind: 'passwd' }>): void
   if (modal.error) cv.put(box.x + 3, box.y + box.h - 3, truncate(modal.error, box.w - 6), style(C.red, C.bgModal));
   modalKeys(cv, box, [
     ['↵', modal.focus < 2 ? t('suivant') : t('changer')],
-    ['esc', t('annuler')],
+    ...(modal.forced ? [] : ([['esc', t('annuler')]] as Array<[string, string]>)),
   ]);
 }
 

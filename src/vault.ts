@@ -18,6 +18,7 @@ import {
   atomic,
   createSchema,
   deleteItem,
+  getMetaText,
   getStoredItem,
   getStoredVersion,
   insertItem,
@@ -192,7 +193,30 @@ export interface InitResult {
   kdf: typeof DEFAULT_KDF;
 }
 
-export async function initVault(db: Database, path: string, password: string): Promise<InitResult> {
+/**
+ * Coffre créé avec un mot de passe provisoire (installation par un agent) : tant
+ * que son propriétaire n'a pas choisi le sien, aucune écriture n'est acceptée.
+ * Ce n'est pas une frontière de sécurité (le fichier peut être modifié), seulement
+ * un garde-fou pour que le mot de passe simple ne protège jamais de vrais secrets.
+ */
+const PROVISIONAL_KEY = 'vault.provisional';
+
+export const isProvisional = (db: Database): boolean => getMetaText(db, PROVISIONAL_KEY) === '1';
+
+export function assertNotProvisional(db: Database): void {
+  if (isProvisional(db)) {
+    throw new HushError(
+      t('coffre provisoire : choisis d’abord ton mot de passe (dans la TUI « hush », ou « hush passwd »)'),
+    );
+  }
+}
+
+export async function initVault(
+  db: Database,
+  path: string,
+  password: string,
+  options: { provisional?: boolean } = {},
+): Promise<InitResult> {
   createSchema(db);
 
   if (readMetaOrNull(db)) {
@@ -224,6 +248,7 @@ export async function initVault(db: Database, path: string, password: string): P
     setMeta(db, 'wrap.master', wrapMaster);
     setMeta(db, 'wrap.master.v', 2);
     setMeta(db, 'wrap.recovery', wrapRecovery);
+    if (options.provisional) setMeta(db, PROVISIONAL_KEY, '1');
     // La clé d'audit avant le sceau : le sceau la couvre.
     ensureAuditKey({ db, vmk, meta: { vaultId } });
     sealIntegrity({ db, vmk, meta: { vaultId, wrapVersion: 2 } });
@@ -636,9 +661,21 @@ export async function changeMasterPassword(ctx: VaultContext, newPassword: strin
     setMeta(ctx.db, 'kdf.salt', salt);
     setMeta(ctx.db, 'wrap.master', wrap);
     setMeta(ctx.db, 'wrap.master.v', 2);
+    ctx.db.query('DELETE FROM meta WHERE key = ?').run(PROVISIONAL_KEY);
     appendAudit(ctx.db, { actor: { kind: 'local' }, action: 'passwd', outcome: 'ok' }, ctx);
   });
   ctx.meta.wrapVersion = 2;
+}
+
+/**
+ * Pose le vrai mot de passe. Sur un coffre provisoire, la clé de secours est
+ * renouvelée d'abord : celle de l'installation a pu passer sous les yeux de
+ * l'agent. Renvoie les nouveaux mots, à montrer une seule fois, ou null.
+ */
+export async function setOwnerPassword(ctx: VaultContext, newPassword: string): Promise<string[] | null> {
+  const words = isProvisional(ctx.db) ? rotateRecoveryKey(ctx) : null;
+  await changeMasterPassword(ctx, newPassword);
+  return words;
 }
 
 /** Nouvelle clé de secours : les 24 anciens mots n'ouvrent plus rien. */

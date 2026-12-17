@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { initLocale, t } from './i18n.ts';
 import { envVar } from './env.ts';
+import { randomInt } from 'node:crypto';
+import { WORDLIST } from './wordlist.ts';
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { resolve as resolvePath } from 'node:path';
@@ -82,6 +84,8 @@ import { resolveId } from './ids.ts';
 import {
   changeMasterPassword,
   initVault,
+  isProvisional,
+  setOwnerPassword,
   isItemType,
   ITEM_TYPES,
   rotateRecoveryKey,
@@ -117,7 +121,7 @@ interface Parsed {
 }
 
 /** Flags sans valeur. Tous les autres en exigent une. */
-const BOOLEAN_FLAGS = new Set(['json', 'trash', 'clear-tags', 'yes', 'copy', 'help', 'new-recovery-key', 'reseal', 'denied', 'fix-permissions', 'allow-sensitive', 'value-stdin', 'force', 'allow-demo', 'stdin']);
+const BOOLEAN_FLAGS = new Set(['json', 'trash', 'clear-tags', 'yes', 'copy', 'help', 'new-recovery-key', 'reseal', 'denied', 'fix-permissions', 'allow-sensitive', 'value-stdin', 'force', 'allow-demo', 'stdin', 'provisional']);
 
 function parseArgs(argv: string[]): Parsed {
   const positional: string[] = [];
@@ -338,7 +342,16 @@ async function cmdInit(flags: Record<string, FlagValue>): Promise<void> {
     }
   }
 
-  const password = await resolvePassword(true);
+  // Installation par un agent : mot de passe provisoire (HUSH_PASSWORD, sinon trois
+  // mots tirés au hasard). Le propriétaire choisit le sien à sa première connexion.
+  const provisional = flags.provisional === true;
+  const given = provisional ? envVar('PASSWORD') : undefined;
+  const generated = provisional && !given;
+  const password = generated
+    ? Array.from({ length: 3 }, () => WORDLIST[randomInt(WORDLIST.length)]!).join('-')
+    : provisional
+      ? given!
+      : await resolvePassword(true);
   // le mot de passe de démonstration est public.
   if (password === DEMO_PASSWORD) {
     if (flags['allow-demo'] !== true) {
@@ -346,13 +359,13 @@ async function cmdInit(flags: Record<string, FlagValue>): Promise<void> {
     }
     if (!isJson(flags)) ui.err(ui.warn(t('attention : mot de passe de démonstration public — à ne jamais utiliser pour de vrais secrets.')));
   }
-  if (password.length < 12 && !isJson(flags)) {
+  if (password.length < 12 && !provisional && !isJson(flags)) {
     ui.err(ui.warn(t('attention : mot de passe court (< 12 caractères).')));
   }
 
   const db = openDb(path, { create: true });
   try {
-    const result = await initVault(db, path, password);
+    const result = await initVault(db, path, password, { provisional });
 
     // Ne pas détourner l'utilisateur d'un coffre distant qu'il utilise déjà.
     const config = loadConfig(dir);
@@ -360,6 +373,30 @@ async function cmdInit(flags: Record<string, FlagValue>): Promise<void> {
     if (!keepsRemote) setDefault(dir, 'local');
     if (keepsRemote && !isJson(flags)) {
       ui.err(ui.dim(t('contexte courant inchangé ({default}) — « hush use local » pour basculer', { default: config.default })));
+    }
+
+    if (provisional) {
+      // La clé de secours de l'installation n'est montrée à personne : elle est
+      // renouvelée, et affichée à son propriétaire, quand il choisit son mot de passe.
+      if (isJson(flags)) {
+        ui.json({
+          vault: result.path,
+          vault_id: result.vaultId,
+          fingerprint: fingerprint(result.vaultId),
+          provisional: true,
+          ...(generated ? { password } : {}),
+          kdf: result.kdf,
+        });
+        return;
+      }
+      ui.out();
+      ui.out(`${ui.ok('✓')} ${t('Coffre provisoire créé : {path}', { path: ui.bright(result.path) })}`);
+      ui.out(`  empreinte ${ui.accent(fingerprint(result.vaultId))}`);
+      if (generated) ui.out(`  ${t('mot de passe provisoire')} ${ui.bright(password)}`);
+      ui.out();
+      ui.out(ui.warn(t('  Dis à ton propriétaire d’ouvrir « hush » : il se connecte avec ce mot de passe,')));
+      ui.out(ui.warn(t('  puis choisit le sien et reçoit sa clé de secours. D’ici là, le coffre refuse toute écriture.')));
+      return;
     }
 
     if (isJson(flags)) {
@@ -468,6 +505,20 @@ async function cmdLock(flags: Record<string, FlagValue>): Promise<void> {
   ui.out(`${ui.ok('✓')} ${t('Coffre verrouillé, session fermée')}`);
 }
 
+/** Coffre local créé par `hush init --provisional` et pas encore repris par son propriétaire. */
+function localProvisional(dir: string): boolean {
+  const path = vaultPath(dir);
+  if (!existsSync(path)) return false;
+  const db = openDb(path);
+  try {
+    return isProvisional(db);
+  } catch {
+    return false;
+  } finally {
+    db.close();
+  }
+}
+
 async function cmdStatus(flags: Record<string, FlagValue>): Promise<void> {
   const dir = home(flags);
   const target = currentTarget(flags);
@@ -501,12 +552,14 @@ async function cmdStatus(flags: Record<string, FlagValue>): Promise<void> {
     return;
   }
 
+  const provisional = localProvisional(dir);
   if (isJson(flags)) {
-    ui.json(status);
+    ui.json(provisional ? { ...status, provisional: true } : status);
     return;
   }
 
   ui.out(`${t('coffre   ')}${ui.bright(status.vault)}`);
+  if (provisional) ui.out(ui.warn(t('provisoire : le propriétaire n’a pas encore choisi son mot de passe (écritures refusées)')));
   if (status.unlocked) {
     const expiry =
       status.auto_lock_seconds > 0 ? t('expire dans {expires_in_seconds}', { expires_in_seconds: formatDuration(status.expires_in_seconds) }) : t('auto-lock désactivé');
@@ -567,6 +620,7 @@ async function cmdPasswd(flags: Record<string, FlagValue>): Promise<void> {
   const dir = requireLocalVault(flags, 'passwd');
   const path = vaultPath(dir);
   const db = openDb(path);
+  let newWords: string[] | null = null;
   try {
     const current = await resolvePassword(false);
     const ctx = await unlockVault(db, path, current);
@@ -574,7 +628,7 @@ async function cmdPasswd(flags: Record<string, FlagValue>): Promise<void> {
       const next = await resolveNewPassword();
       if (next === current) throw new HushError(t('le nouveau mot de passe est identique à l’actuel'));
       warnShort(flags, next);
-      await changeMasterPassword(ctx, next);
+      newWords = await setOwnerPassword(ctx, next);
     } finally {
       ctx.vmk.fill(0);
     }
@@ -583,10 +637,15 @@ async function cmdPasswd(flags: Record<string, FlagValue>): Promise<void> {
   }
 
   if (isJson(flags)) {
-    ui.json({ changed: true });
+    ui.json({ changed: true, ...(newWords ? { recovery_words: newWords } : {}) });
     return;
   }
   ui.out(`${ui.ok('✓')} ${t('Mot de passe maître changé')} ${ui.dim(t('(les secrets ne sont pas réécrits)'))}`);
+  if (newWords) {
+    ui.out();
+    printRecoveryWords(newWords);
+    return;
+  }
   ui.out(ui.dim(t('  La clé de secours reste valable. Les sessions ouvertes le restent jusqu’au prochain lock.')));
 }
 
@@ -2444,6 +2503,7 @@ function cmdHelp(): void {
   ui.out(`  ${ui.accent(t('Coffre'))}`);
   ui.out();
   ui.out(`    hush init                        ${t('créer un coffre et sa clé de secours')}`);
+  ui.out(`    hush init --provisional          ${t('coffre installé par un agent : mot de passe provisoire, changé à la 1re connexion')}`);
   ui.out(`    eval "$(hush unlock)"            ${t('ouvrir une session pour ce shell (--shell fish)')}`);
   ui.out(`    hush lock                        ${t('verrouiller et fermer la session')}`);
   ui.out(`    hush status                      ${t('état de la session')}`);

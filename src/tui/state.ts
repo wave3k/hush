@@ -152,7 +152,7 @@ export type Modal =
   | { kind: 'notice'; title: string; lines: string[] }
   | { kind: 'rename'; from: string; input: string; error?: string }
   | { kind: 'token-create'; fields: TokenDraft; focus: number; error?: string }
-  | { kind: 'passwd'; current: string; next: string; confirm: string; focus: 0 | 1 | 2; error?: string }
+  | { kind: 'passwd'; current: string; next: string; confirm: string; focus: 0 | 1 | 2; error?: string; forced?: boolean }
   | {
       kind: 'recover';
       phrase: string;

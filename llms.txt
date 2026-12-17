@@ -50,6 +50,7 @@ With `HUSH_TOKEN` set in the server's environment (`claude mcp add hush -e HUSH_
 - `hush get <name> --json`: one secret, when you must read the value. Add `--wait <seconds> --reason "<why>"` to ask a human when you have no access.
 - `hush mcp`: the MCP server.
 - `hush version`: the installed version.
+- `hush init --provisional`: set a vault up for your owner (simple password, or three random words printed back). Tell them to open `hush` and sign in: it asks them for their own password. Until then the vault refuses writes. Never keep the password.
 
 Commands that create, change or delete secrets, tokens and backups (`add`, `edit`, `rm`, `token`, `backup`, `restore-backup`, `passwd`, `recover`) are for the human.
 

@@ -9,6 +9,15 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+### Added
+
+- `hush init --provisional`: an agent can set the vault up with a simple password
+  (`HUSH_PASSWORD`, or three random words printed back). The vault refuses writes
+  until its owner chooses their own password; the TUI asks for it at the first
+  sign-in, and the recovery key is created then, so the installer never sees it.
+  `hush passwd` does the same on the command line, and `hush status` flags a
+  provisional vault.
+
 ## [0.2.1] — 2026-12-13
 
 The first release built from the public repository, so the binary carries a

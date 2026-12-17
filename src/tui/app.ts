@@ -204,7 +204,10 @@ export class TuiApp {
     } else {
       this.state.screen = 'main';
       if (!this.state.unlocked) this.openUnlock();
-      else await this.refresh().catch(() => undefined);
+      else {
+        await this.refresh().catch(() => undefined);
+        this.enforceOwnerPassword(envPassword ?? '');
+      }
     }
 
     this.render();
@@ -2514,6 +2517,10 @@ export class TuiApp {
 
   private modalPasswd(modal: Extract<Modal, { kind: 'passwd' }>, key: string): void {
     if (key === 'esc') {
+      if (modal.forced) {
+        this.toast(t('choisis ton mot de passe pour continuer'), 'info');
+        return;
+      }
       this.state.modal = null;
       return;
     }
@@ -2540,11 +2547,17 @@ export class TuiApp {
       const next = modal.next;
       void this.act(async () => {
         try {
-          await this.client.changePassword(current, next);
+          const words = await this.client.changePassword(current, next);
           modal.current = '';
           modal.next = '';
           modal.confirm = '';
           this.state.modal = null;
+          if (words) {
+            // Coffre installé par un agent : la clé de secours est neuve, et vue d'abord par son propriétaire.
+            this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne') };
+            this.toast(t('mot de passe choisi'), 'ok');
+            return;
+          }
           this.toast(
             next.length < 12
               ? t('mot de passe changé — il est court')
@@ -2715,6 +2728,16 @@ export class TuiApp {
     }
   }
 
+  /**
+   * Coffre installé par un agent (`hush init --provisional`) : la première
+   * connexion impose de choisir son propre mot de passe, sans écran intermédiaire.
+   */
+  private enforceOwnerPassword(known = ''): void {
+    if (!this.state.unlocked || this.state.modal || !this.client.isProvisional()) return;
+    this.state.modal = { kind: 'passwd', current: known, next: '', confirm: '', focus: known ? 1 : 0, forced: true };
+    this.toast(t('coffre provisoire : choisis ton mot de passe'), 'info');
+  }
+
   private modalUnlock(modal: Extract<Modal, { kind: 'unlock' }>, key: string): void {
     if (key === 'esc') {
       this.state.modal = null;
@@ -2747,6 +2770,7 @@ export class TuiApp {
             'ok',
           );
           await this.refresh();
+          this.enforceOwnerPassword(password);
         } catch (error) {
           modal.error = message(error);
           modal.input = '';

@@ -9,6 +9,7 @@ import type {
 } from './vault.ts';
 import {
   addItem,
+  assertNotProvisional,
   editItem,
   findItem,
   itemHistory,
@@ -137,6 +138,8 @@ function resultItem(result: unknown): { id: string; name: string } | null {
  * n'est pas journalisé non plus : la TUI liste à chaque rafraîchissement.
  */
 export async function executeOp(ctx: VaultContext, op: DataOp, actor?: AuditActor): Promise<unknown> {
+  // Coffre provisoire : lecture seulement, jusqu'au choix du mot de passe.
+  if (op.op !== 'list' && op.op !== 'get' && op.op !== 'history') assertNotProvisional(ctx.db);
   const logged = actor !== undefined && op.op !== 'list';
   try {
     return atomic(ctx.db, () => {
@@ -343,6 +346,7 @@ function runAdmin(ctx: VaultContext, op: AdminDataOp, actor?: AuditActor): unkno
 }
 
 export async function executeAdminOp(ctx: VaultContext, op: AdminDataOp, actor?: AuditActor): Promise<unknown> {
+  if (op.op === 'token.create' || op.op === 'token.rotate' || op.op === 'approve') assertNotProvisional(ctx.db);
   // VACUUM INTO refuse de tourner dans une transaction : la sauvegarde consigne elle-même.
   if (op.op === 'backup') {
     try {
