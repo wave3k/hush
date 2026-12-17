@@ -408,6 +408,12 @@ export class TuiClient {
     await this.local({ op: 'token.revoke', id });
   }
 
+  /** Efface les jetons morts (révoqués, expirés, épuisés). */
+  async purgeTokens(): Promise<{ removed: number; names: string[] }> {
+    if (this.remoteEntry) return this.rpc<{ removed: number; names: string[] }>({ op: 'token.purge' });
+    return this.local<{ removed: number; names: string[] }>({ op: 'token.purge' });
+  }
+
   /** Une seule opération, atomique côté coffre. */
   async rotateToken(token: TokenSummary): Promise<CreatedTokenView> {
     if (this.remoteEntry) return this.rpc<CreatedTokenView>({ op: 'token.rotate', id: token.id });

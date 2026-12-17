@@ -72,6 +72,7 @@ export type TuiAction =
   | 'trash'
   | 'new'
   | 'rotate'
+  | 'clean'
   | 'lock';
 
 type Tabs = Array<[string, string]>;
@@ -511,6 +512,7 @@ const BUTTON_ACTIONS = new Set<string>([
   'open',
   'new',
   'rotate',
+  'clean',
   'search',
   'back',
   'settings-up',
@@ -532,6 +534,7 @@ const ACTION_KEYS: Partial<Record<TuiAction, string>> = {
   open: '↵',
   new: 'n',
   rotate: 'o',
+  clean: 'C',
   search: '/',
   tokens: 't',
   contexts: 'c',
@@ -1784,6 +1787,10 @@ function drawTokens(cv: Canvas, state: ViewState): void {
       ...(state.tokens.length > 0
         ? ([['rotate', t('renouveler')], ['open', t('révoquer')]] as Array<[TuiAction, string]>)
         : []),
+      // Seulement s'il y a quelque chose à effacer.
+      ...(state.tokens.some((token) => token.status !== 'actif')
+        ? ([['clean', t('nettoyer')]] as Array<[TuiAction, string]>)
+        : []),
     ]);
   } else {
     drawActionBar(cv, state, [['open', t('déverrouiller')], ['back', t('retour')]]);
@@ -2156,6 +2163,7 @@ function drawHelp(cv: Canvas, state: ViewState): void {
       [
         ['t', t('jetons d’agents')],
         ['n / o / x', t('créer, renouveler, révoquer')],
+        ['C', t('effacer les jetons révoqués, expirés ou épuisés')],
         ['c', t('coffres connus')],
         ['n / i / a', t('appairer, inviter, créer ici')],
         ['r', t('renommer un coffre distant')],

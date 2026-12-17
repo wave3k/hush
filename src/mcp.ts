@@ -307,6 +307,11 @@ export class HushMcp {
           active_grants: (await this.activeTokens()).length,
           pending_requests: pending,
           requester: this.requester,
+          ...(this.envToken
+            ? {}
+            : {
+                hint: t('Aucun HUSH_TOKEN dans l’environnement de ce serveur MCP : chaque secret passe par une demande à approuver. Un jeton défini dans le shell de l’agent n’y change rien ; il se règle dans la configuration du serveur (claude mcp add hush -e HUSH_TOKEN=… -- hush mcp).'),
+              }),
           hush_exec: execAllowed().enabled ? 'on' : `off (${execAllowed().reason})`,
         },
         null,

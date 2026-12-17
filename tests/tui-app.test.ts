@@ -380,3 +380,47 @@ describe('TuiApp : choisir un tag existant avec ← →', () => {
     expect(fields.sensitive).toBe('');
   });
 });
+
+describe('TuiApp : nettoyer les jetons', () => {
+  const token = (id: string, status: string) =>
+    ({ id, name: id, status, tags: ['dev'], types: [], items: [], created_at: Date.now(), expires_at: Date.now() + 3600_000, uses_left: null, last_used_at: null }) as never;
+
+  function open(statuses: string[]): Internals {
+    const inner = internals(new TuiApp(tempHome()));
+    inner.state.screen = 'tokens';
+    inner.state.unlocked = true;
+    inner.state.tokens = statuses.map((status, index) => token(`t${index}`, status));
+    return inner;
+  }
+
+  test('C propose d’effacer les jetons morts, pas les actifs', () => {
+    const inner = open(['actif', 'révoqué', 'expiré', 'épuisé']);
+    withSize(120, 30, () => inner.handleKey('C'));
+    const modal = inner.state.modal as { kind: string; message: string; action: { kind: string } } | null;
+    expect(modal?.kind).toBe('confirm');
+    expect(modal?.action.kind).toBe('purge-tokens');
+    expect(modal?.message).toContain('3');
+  });
+
+  test('sans jeton mort, rien à confirmer', () => {
+    const inner = open(['actif']);
+    withSize(120, 30, () => inner.handleKey('C'));
+    expect(inner.state.modal).toBeNull();
+  });
+
+  test('confirmer efface via le coffre puis recharge la liste', async () => {
+    const inner = open(['actif', 'révoqué']);
+    const calls: string[] = [];
+    Object.assign(inner, {
+      client: {
+        purgeTokens: async () => (calls.push('purge'), { removed: 1, names: ['t1'] }),
+        tokens: async () => (calls.push('list'), [token('t0', 'actif')]),
+      },
+    });
+    withSize(120, 30, () => inner.handleKey('C'));
+    withSize(120, 30, () => inner.handleKey('y'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls).toEqual(['purge', 'list']);
+    expect(inner.state.tokens).toHaveLength(1);
+  });
+});

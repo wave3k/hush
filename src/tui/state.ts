@@ -109,6 +109,7 @@ export type PendingAction =
   | { kind: 'restore'; name: string }
   | { kind: 'revoke-token'; id: string; name: string }
   | { kind: 'rotate-token'; id: string; name: string }
+  | { kind: 'purge-tokens' }
   | { kind: 'unpair'; id: string; label: string }
   | { kind: 'disconnect'; name: string }
   | { kind: 'rollback'; name: string; version: number }

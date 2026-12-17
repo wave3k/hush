@@ -727,6 +727,9 @@ export class TuiApp {
       case 'rotate':
         this.rotateSelectedToken();
         return;
+      case 'clean':
+        this.confirmPurgeTokens();
+        return;
       case 'lock':
         this.lockNow();
         return;
@@ -861,6 +864,21 @@ export class TuiApp {
         break;
       }
     }
+  }
+
+  /** Effacer d'un coup les jetons qui ne servent plus : révoqués, expirés, épuisés. */
+  private confirmPurgeTokens(): void {
+    const dead = this.state.tokens.filter((token) => token.status !== 'actif');
+    if (dead.length === 0) {
+      this.toast(t('aucun jeton à nettoyer'), 'info');
+      return;
+    }
+    this.state.modal = {
+      kind: 'confirm',
+      title: t('nettoyer les jetons'),
+      message: t('Effacer {n} jeton(s) révoqué(s), expiré(s) ou épuisé(s) ? Les jetons actifs ne sont pas touchés.', { n: dead.length }),
+      action: { kind: 'purge-tokens' },
+    };
   }
 
   private openTokenActions(token: {
@@ -1723,6 +1741,9 @@ export class TuiApp {
         break;
       case 'o':
         this.rotateSelectedToken();
+        break;
+      case 'C':
+        this.confirmPurgeTokens();
         break;
       case 'r':
         void this.act(async () => {
@@ -3126,6 +3147,14 @@ export class TuiApp {
           await this.client.revokeToken(action.id);
           this.toast(t('jeton {nom} révoqué', { nom: action.name }), 'ok');
           this.state.tokens = await this.client.tokens();
+        });
+        break;
+      case 'purge-tokens':
+        void this.act(async () => {
+          const result = await this.client.purgeTokens();
+          this.state.tokens = await this.client.tokens();
+          this.state.tokenSel = clamp(this.state.tokenSel, 0, Math.max(0, this.state.tokens.length - 1));
+          this.toast(t('{n} jeton(s) effacé(s)', { n: result.removed }), 'ok');
         });
         break;
       case 'rotate-token':

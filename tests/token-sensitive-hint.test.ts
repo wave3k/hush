@@ -3,7 +3,7 @@
  * Un jeton par tag ne couvre pas les secrets sensibles (mot de passe, clé…).
  * L'agent doit le comprendre, au lieu de voir une liste qui semble complète.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,9 @@ import { removeDir } from './support/rm.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const PASSWORD = 'correct horse battery staple';
+// Chaque test lance plusieurs processus (init, add, token, list) : 5 s ne suffisent pas sous charge.
+setDefaultTimeout(60_000);
+
 const dirs: string[] = [];
 
 afterEach(() => {

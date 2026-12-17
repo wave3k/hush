@@ -40,7 +40,7 @@ Tools:
 - `hush_request_access`: ask for a secret (`item`) or a tag (`tag`), with a short justification.
 - `hush_list_grants`: your requests since the server started, the accesses granted and their remaining uses.
 
-With `HUSH_TOKEN` set in the server's environment, the token is used directly within its scope. Outside it, you have to ask. The human approves in the Hush terminal interface or with `hush approve <id>`.
+With `HUSH_TOKEN` set in the server's environment (`claude mcp add hush -e HUSH_TOKEN=hush_… -- hush mcp`; a token exported in the agent's own shell is not seen by the server), the token is used directly within its scope. Outside it, you have to ask. The human approves in the Hush terminal interface or with `hush approve <id>`.
 
 ## Commands an agent may use
 
