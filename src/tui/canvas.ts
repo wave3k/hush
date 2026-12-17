@@ -361,6 +361,27 @@ export const truncate = (text: string, max: number, splitAt?: string): string =>
   return `${out}…`;
 };
 
+/**
+ * La fin d'un texte trop long, précédée de « … » : c'est là qu'on tape. Un champ
+ * qui n'afficherait que le début ferait croire que la saisie s'arrête.
+ */
+export const truncateStart = (text: string, max: number): string => {
+  if (max <= 0) return '';
+  const clean = safeText(text);
+  if (width(clean) <= max) return clean;
+  if (max === 1) return '…';
+  const clusters = [...graphemes(clean)];
+  let out = '';
+  let used = 0;
+  for (let i = clusters.length - 1; i >= 0; i -= 1) {
+    const w = graphemeWidth(clusters[i]!);
+    if (used + w > max - 1) break;
+    out = clusters[i] + out;
+    used += w;
+  }
+  return `…${out}`;
+};
+
 export const padEnd = (text: string, max: number): string => {
   const clean = safeText(text);
   const len = width(clean);

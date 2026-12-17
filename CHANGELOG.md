@@ -73,6 +73,17 @@ have. The repository's earlier history was not carried over. Upgrading from
 ### Fixed
 
 - The first-run screens follow `HUSH_LANG=en` instead of starting in French.
+- TUI forms: a value longer than its field shows its end, after a `…`, while
+  you type (the cursor used to hide the `…`, so a long token looked cut off), and
+  its start followed by `…` when the field is not selected.
+- TUI: the Tags field of a secret, and the Tags and Items fields of a token, offer
+  the existing ones with ← →; typing a new one, or `,` for another, still works.
+- A token by tag never gave **sensitive** secrets (passwords, keys, API tokens,
+  env, TOTP, recovery codes) without the human's consent, and nothing told the
+  agent: `hush list` looked complete and `hush get` said only "no access". The
+  token form now has a **Sensitive** option (like `--allow-sensitive`), `hush list`
+  tells a token holder that sensitive secrets are not covered, and the refusal says
+  what to ask for. The rule itself is unchanged.
 
 ## [0.2.0] — 2026-12-05
 

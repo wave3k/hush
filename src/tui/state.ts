@@ -416,6 +416,8 @@ export interface TokenDraft {
   types: string;
   ttl: string;
   uses: string;
+  /** « oui » : le jeton couvre aussi les secrets sensibles tagués (SENSITIVE_TYPES). */
+  sensitive: string;
 }
 
 export const emptyTokenDraft = (): TokenDraft => ({
@@ -425,20 +427,41 @@ export const emptyTokenDraft = (): TokenDraft => ({
   types: '',
   ttl: '1h',
   uses: '200',
+  sensitive: '',
 });
 
-const TOKEN_FIELD_SOURCE = ['Agent', 'Tags', 'Items', 'Types', 'Durée', 'Usages'] as const;
+const TOKEN_FIELD_SOURCE = ['Agent', 'Tags', 'Items', 'Types', 'Durée', 'Usages', 'Sensibles'] as const;
 /** Traduits à l'appel : voir `settingsLabel`. */
 export const tokenFields = (): readonly string[] => TOKEN_FIELD_SOURCE.map((field) => t(field));
 export const TOKEN_FIELD_COUNT = TOKEN_FIELD_SOURCE.length;
 
 /** Champs du jeton parcourus avec ← →, pas saisis au clavier. */
-export const TOKEN_SELECTS = [3, 4, 5] as const;
+export const TOKEN_SELECTS = [3, 4, 5, 6] as const;
+
+/** Rangées de liste de noms : ← → y propose les tags (ou items) existants. */
+export const TOKEN_PICKS = [1, 2] as const;
 
 export const TOKEN_TTL_CHOICES = ['30m', '1h', '12h', '1d', '7d', '30d', '90d', '365d'] as const;
 
 /** « illimité » est traduit à l'appel ; les autres crans sont des valeurs. */
 export const tokenUseChoices = (): readonly string[] => ['1', '10', '50', '200', '1000', t('illimité')];
+
+/**
+ * Champ « liste séparée par des virgules » parcouru avec ← →. Le dernier mot,
+ * celui qu'on est en train d'écrire, prend tour à tour : ce qui est tapé (ou
+ * rien, pour en écrire un nouveau), puis chaque valeur déjà connue qui n'est
+ * pas encore dans la liste. Taper « , » passe au mot suivant.
+ */
+export function cycleList(text: string, known: readonly string[], delta: number): string {
+  const parts = text.split(',');
+  const partial = (parts.pop() ?? '').trim();
+  const kept = parts.map((part) => part.trim()).filter(Boolean);
+  const free = [...new Set(known)].filter((value) => !kept.includes(value));
+  const slots = [...new Set([partial === '' || free.includes(partial) ? '' : partial, ...free])];
+  const index = slots.indexOf(partial);
+  const next = slots[((index >= 0 ? index : 0) + delta + slots.length) % slots.length]!;
+  return kept.length ? `${kept.join(', ')}, ${next}` : next;
+}
 
 /** Fait défiler une liste fermée. Une valeur inconnue repart du premier cran. */
 export function cycleChoice<T extends string>(list: readonly T[], current: string, delta: number): T {

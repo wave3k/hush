@@ -1697,23 +1697,24 @@ async function cmdTokenRotate(flags: Record<string, FlagValue>, positional: stri
   ui.out(ui.warn(t('   Ce jeton ne sera plus jamais affiché.')));
 }
 
+/** Le périmètre du jeton courant (HUSH_TOKEN), sans consommer d'usage. */
+async function readTokenInfo(flags: Record<string, FlagValue>): Promise<TokenInfo> {
+  const target = currentTarget(flags);
+  if (target.kind === 'ssh') {
+    return rpcContext<TokenInfo>(target.entry, { op: 'whoami' } as unknown as Parameters<typeof rpcContext>[1]);
+  }
+  const db = openDb(vaultPath(home(flags)));
+  try {
+    return readWithToken(db, envVar('TOKEN') ?? '', { op: 'whoami' }) as TokenInfo;
+  } finally {
+    db.close();
+  }
+}
+
 /** Ce que le jeton courant (HUSH_TOKEN) couvre, sans consommer d'usage. */
 async function cmdWhoami(flags: Record<string, FlagValue>): Promise<void> {
-  const token = envVar('TOKEN');
-  if (!token) throw new HushError(t('« hush whoami » décrit un jeton : définis HUSH_TOKEN'));
-
-  const target = currentTarget(flags);
-  let info: TokenInfo;
-  if (target.kind === 'ssh') {
-    info = await rpcContext<TokenInfo>(target.entry, { op: 'whoami' } as unknown as Parameters<typeof rpcContext>[1]);
-  } else {
-    const db = openDb(vaultPath(home(flags)));
-    try {
-      info = readWithToken(db, token, { op: 'whoami' }) as TokenInfo;
-    } finally {
-      db.close();
-    }
-  }
+  if (!envVar('TOKEN')) throw new HushError(t('« hush whoami » décrit un jeton : définis HUSH_TOKEN'));
+  const info = await readTokenInfo(flags);
 
   if (isJson(flags)) {
     ui.json(info);
@@ -2055,6 +2056,24 @@ async function cmdList(flags: Record<string, FlagValue>): Promise<void> {
   );
   ui.out();
   ui.out(ui.dim(`${items.length} item${items.length > 1 ? 's' : ''}`));
+  await hintSensitiveGap(flags);
+}
+
+/**
+ * Un jeton par tag ne couvre pas les secrets sensibles (mots de passe, clés,
+ * jetons d'API…) sans acceptation de l'humain. Sans cette ligne, l'agent voit
+ * une liste qui semble complète. Elle ne dit pas si de tels secrets existent :
+ * c'est la règle du jeton, pas une fuite sur le contenu du coffre.
+ */
+async function hintSensitiveGap(flags: Record<string, FlagValue>): Promise<void> {
+  if (!envVar('TOKEN')) return;
+  try {
+    const info = await readTokenInfo(flags);
+    if (!info.scope_known || !info.tags.length || info.types.length || info.sensitiveOk) return;
+    ui.out(ui.dim(t('ce jeton couvre les tags, mais pas les secrets sensibles (mot de passe, clé, jeton d’API…) : l’humain peut en créer un avec --allow-sensitive, ou nommer l’item avec --item')));
+  } catch {
+    // L'indication est facultative : la liste, elle, a déjà été donnée.
+  }
 }
 
 async function cmdEdit(flags: Record<string, FlagValue>, positional: string[]): Promise<void> {

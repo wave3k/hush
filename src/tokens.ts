@@ -607,12 +607,16 @@ export function getForToken(read: TokenRead, db: Database, name: string): ItemFu
   }
 
   const view = readTokenView(read);
+  const sensitiveGap = view !== null && view.tags.length > 0 && view.types.length === 0 && !view.sensitiveOk;
   throw new HushError(
     view
       ? t('le jeton ne donne pas accès à « {name} » : il couvre {scope} (voir « hush whoami »)', {
           name,
           scope: describeScope(view),
-        })
+        }) +
+          (sensitiveGap
+            ? t(' — un tag ne donne pas les secrets sensibles (mot de passe, clé, jeton d’API…) : l’humain doit créer le jeton avec --allow-sensitive, ou nommer l’item avec --item')
+            : '')
       : t('le jeton ne donne pas accès à « {name} »', { name }),
     2,
   );

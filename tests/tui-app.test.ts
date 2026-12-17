@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClipboardGuard } from '../src/clipboard.ts';
 import { TERMINAL_RESTORE, TuiApp } from '../src/tui/app.ts';
-import { emptyFields, type Hit, type ViewState } from '../src/tui/state.ts';
+import { emptyFields, emptyTokenDraft, type Hit, type ViewState } from '../src/tui/state.ts';
 import { getLocale, setLocale } from '../src/i18n.ts';
 import { loadConfig, upsertContext } from '../src/config.ts';
 import { removeDir } from './support/rm.ts';
@@ -333,5 +333,50 @@ describe('TuiApp : le choix de l’accueil', () => {
       else process.env.HUSH_SSH_BIN = previous;
     }
     expect(loadConfig(home).default).toBe('vps');
+  });
+});
+
+describe('TuiApp : choisir un tag existant avec ← →', () => {
+  const open = (): Internals => {
+    const inner = internals(new TuiApp(tempHome()));
+    inner.state.screen = 'main';
+    inner.state.unlocked = true;
+    inner.state.tags = ['dev', 'prod'];
+    return inner;
+  };
+
+  test('formulaire de secret : ← → parcourt les tags, et on peut toujours en écrire un', () => {
+    const inner = open();
+    inner.state.modal = { kind: 'form', mode: 'add', fields: emptyFields(), focus: 5 };
+    const fields = (inner.state.modal as { fields: { tags: string } }).fields;
+
+    withSize(120, 30, () => inner.handleKey('right'));
+    expect(fields.tags).toBe('dev');
+    withSize(120, 30, () => inner.handleKey('right'));
+    expect(fields.tags).toBe('prod');
+    withSize(120, 30, () => inner.handleKey('right'));
+    expect(fields.tags).toBe('');
+
+    for (const key of ['n', 'e', 'u', 'f']) withSize(120, 30, () => inner.handleKey(key));
+    expect(fields.tags).toBe('neuf');
+    withSize(120, 30, () => inner.handleKey(','));
+    withSize(120, 30, () => inner.handleKey('right'));
+    expect(fields.tags).toBe('neuf, dev');
+  });
+
+  test('formulaire de jeton : tags et items existants, puis « Sensibles » bascule', () => {
+    const inner = open();
+    inner.state.modal = { kind: 'token-create', fields: emptyTokenDraft(), focus: 1 };
+    const fields = (inner.state.modal as { fields: ReturnType<typeof emptyTokenDraft> }).fields;
+
+    withSize(120, 30, () => inner.handleKey('right'));
+    expect(fields.tags).toBe('dev');
+
+    (inner.state.modal as { focus: number }).focus = 6;
+    expect(fields.sensitive).toBe('');
+    withSize(120, 30, () => inner.handleKey('right'));
+    expect(fields.sensitive).toBe('oui');
+    withSize(120, 30, () => inner.handleKey('left'));
+    expect(fields.sensitive).toBe('');
   });
 });

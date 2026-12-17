@@ -10,6 +10,7 @@ import {
   padEnd,
   padStart,
   truncate,
+  truncateStart,
   miniWordmark,
   width,
   wordmark,
@@ -2526,14 +2527,20 @@ function drawForm(cv: Canvas, modal: Extract<Modal, { kind: 'form' }>): void {
     if (index === 1) display = `‹ ${display} ›`;
     if (!display) display = index === 1 ? '‹ password ›' : '—';
 
-    cv.put(fieldX, y, truncate(display, fieldW - 2), style(focused ? C.bright : C.text, bg, focused));
-    if (focused && index !== 1) {
-      cv.put(fieldX + width(truncate(display, fieldW - 3)), y, '▌', style(C.accent, bg));
-    }
+    // Saisie : on montre la fin (là où l'on tape) précédée de « … » ; au repos,
+    // le début suivi de « … ». Dans les deux cas on voit que le texte continue.
+    const typing = focused && index !== 1;
+    const shown = typing ? truncateStart(display, fieldW - 3) : truncate(display, fieldW - 2);
+    cv.put(fieldX, y, shown, style(focused ? C.bright : C.text, bg, focused));
+    if (typing) cv.put(fieldX + width(shown), y, '▌', style(C.accent, bg));
   });
 
   const hint =
-    modal.focus === labels.length - 1 ? t('↵ enregistrer') : t('tab / ↑↓ champ · ←→ type · ↵ suivant');
+    modal.focus === labels.length - 1
+      ? t('↵ enregistrer')
+      : modal.focus === 5
+        ? t('tab / ↑↓ champ · ←→ tags existants · « , » un autre')
+        : t('tab / ↑↓ champ · ←→ type · ↵ suivant');
   const text = last - first < labels.length ? `${modal.focus + 1}/${labels.length} · ${hint}` : hint;
 
   if (modal.error) {
@@ -2664,7 +2671,7 @@ function drawToken(cv: Canvas, modal: Extract<Modal, { kind: 'token' }>): void {
   const sensitiveLine = modal.sensitive.length
     ? modal.sensitiveCovered
       ? t('attention : {list}', { list: modal.sensitive.join(', ') })
-      : t('non couverts (sensibles) : {list}', { list: modal.sensitive.join(', ') })
+      : t('non couverts (Sensibles : non) : {list}', { list: modal.sensitive.join(', ') })
     : null;
 
   if (box.h >= 11) {
@@ -2940,6 +2947,7 @@ function drawTokenCreate(cv: Canvas, modal: Extract<Modal, { kind: 'token-create
     modal.fields.types,
     modal.fields.ttl,
     modal.fields.uses,
+    modal.fields.sensitive === 'oui' ? t('oui') : t('non'),
   ];
   const fields = tokenFields();
   fields.forEach((label, index) => {
@@ -2954,14 +2962,22 @@ function drawTokenCreate(cv: Canvas, modal: Extract<Modal, { kind: 'token-create
     cv.put(box.x + 3, y, padEnd(label, 10), style(focused ? C.bright : C.dim, bg));
     const raw = values[index] || (index === 3 ? t('tous') : '—');
     const display = selector ? `‹ ${raw} ›` : raw;
-    cv.put(box.x + 14, y, truncate(display, box.w - 18), style(focused ? C.bright : C.text, bg, focused));
-    if (focused && !selector) cv.put(box.x + 14 + width(truncate(display, box.w - 19)), y, '▌', style(C.accent, bg));
+    const typing = focused && !selector;
+    const shown = typing ? truncateStart(display, box.w - 19) : truncate(display, box.w - 18);
+    cv.put(box.x + 14, y, shown, style(focused ? C.bright : C.text, bg, focused));
+    if (typing) cv.put(box.x + 14 + width(shown), y, '▌', style(C.accent, bg));
   });
   const hint =
     modal.error ??
-    ((TOKEN_SELECTS as readonly number[]).includes(modal.focus)
-      ? t('← → pour choisir')
-      : t('au moins un tag ou un item'));
+    (modal.focus === 1
+      ? t('← → tags existants · « , » pour en ajouter un autre')
+      : modal.focus === 2
+        ? t('← → items existants · « , » pour en ajouter un autre')
+        : modal.focus === 6
+          ? t('oui : couvre aussi mots de passe, clés et jetons d’API tagués')
+          : (TOKEN_SELECTS as readonly number[]).includes(modal.focus)
+            ? t('← → pour choisir')
+            : t('au moins un tag ou un item'));
   cv.put(box.x + 3, box.y + box.h - 3, truncate(hint, box.w - 6), style(modal.error ? C.red : C.dim, C.bgModal));
   modalKeys(cv, box, [
     ['←→', t('choisir')],

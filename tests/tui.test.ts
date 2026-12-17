@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from 'bun:test';
-import { Canvas, padEnd, padStart, truncate, width, wrap } from '../src/tui/canvas.ts';
+import { Canvas, padEnd, padStart, truncate, truncateStart, width, wrap } from '../src/tui/canvas.ts';
 import { parseInput, parseKeys } from '../src/tui/keys.ts';
 import {
   listWindow,
@@ -15,7 +15,9 @@ import {
   closeModal,
   cycleChoice,
   cycleFolder,
+  cycleList,
   emptyFields,
+  emptyTokenDraft,
   formatAutoLock,
   GRANT_USES_CHOICES,
   initialViewState,
@@ -651,6 +653,7 @@ describe('paramètres', () => {
           types: 'api_token',
           ttl: '7d',
           uses: '200',
+          sensitive: '',
         },
         focus: 0,
       },
@@ -1701,5 +1704,65 @@ describe('exploration live : finitions du journal et des onglets', () => {
     expect(occurrences).toBeLessThanOrEqual(2);
     // Le panneau donne le compte réel, que le badge n'a pas.
     expect(text).toContain('14 secrets');
+  });
+});
+
+describe('saisie longue et tags existants', () => {
+  const form = (fields: Partial<ReturnType<typeof emptyFields>>, focus: number): ViewState =>
+    unlockedState({ modal: { kind: 'form', mode: 'add', fields: { ...emptyFields(), name: 'jwt', ...fields }, focus } });
+
+  test('truncateStart garde la fin, précédée de « … »', () => {
+    expect(truncateStart('abcdefghij', 5)).toBe('…ghij');
+    expect(truncateStart('abc', 5)).toBe('abc');
+    expect(truncateStart('abcdef', 1)).toBe('…');
+    expect(width(truncateStart('日本語日本語日本語', 7))).toBeLessThanOrEqual(7);
+  });
+
+  test('un champ en cours de saisie montre la fin et « … » devant', () => {
+    const value = `${'A'.repeat(90)}FINDELAVALEUR`;
+    const text = stripAnsi(renderView(form({ value }, 2), 120, 32));
+    expect(text).toContain('…');
+    expect(text).toContain('FINDELAVALEUR');
+  });
+
+  test('un champ au repos montre le début et « … » à la fin', () => {
+    const tags = `${'alpha, '.repeat(20)}omega`;
+    const text = stripAnsi(renderView(form({ tags }, 0), 120, 32));
+    expect(text).toContain('alpha, alpha');
+    expect(text).toMatch(/alpha, alp…/);
+    expect(text).not.toContain('omega');
+  });
+
+  test('cycleList : les tags existants, puis une place pour en écrire un', () => {
+    const known = ['dev', 'prod'];
+    expect(cycleList('', known, 1)).toBe('dev');
+    expect(cycleList('dev', known, 1)).toBe('prod');
+    expect(cycleList('prod', known, 1)).toBe('');
+    expect(cycleList('', known, -1)).toBe('prod');
+  });
+
+  test('cycleList : un second tag n’efface pas le premier ni ne le répète', () => {
+    const known = ['dev', 'prod', 'ci'];
+    expect(cycleList('dev, ', known, 1)).toBe('dev, prod');
+    expect(cycleList('dev, prod', known, 1)).toBe('dev, ci');
+    expect(cycleList('dev, ci', known, 1)).toBe('dev, ');
+    expect(parseTags(cycleList('dev, ci', known, 1))).toEqual(['dev']);
+  });
+
+  test('cycleList : un tag en cours d’écriture reste proposé, sans doublon', () => {
+    expect(cycleList('nouv', ['dev'], 1)).toBe('dev');
+    expect(cycleList('nouv', ['dev'], -1)).toBe('dev');
+    expect(cycleList('', [], 1)).toBe('');
+  });
+
+  test('le formulaire de jeton propose « Sensibles » et l’aide explique', () => {
+    const state = unlockedState({
+      screen: 'tokens',
+      modal: { kind: 'token-create', fields: { ...emptyTokenDraft(), tags: 'dev' }, focus: 6 },
+    });
+    const text = stripAnsi(renderView(state, 100, 32));
+    expect(text).toContain('Sensibles');
+    expect(text).toContain('non');
+    expect(text).toContain('mots de passe');
   });
 });

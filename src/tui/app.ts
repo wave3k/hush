@@ -38,7 +38,9 @@ import {
   TOKEN_TTL_CHOICES,
   tokenUseChoices,
   cycleChoice,
+  cycleList,
   emptyTokenDraft,
+  TOKEN_FIELD_COUNT,
   GRANT_TTL_CHOICES,
   GRANT_USES_CHOICES,
   requestModal,
@@ -2360,7 +2362,7 @@ export class TuiApp {
   }
 
   private modalTokenCreate(modal: Extract<Modal, { kind: 'token-create' }>, key: string): void {
-    const last = 5;
+    const last = TOKEN_FIELD_COUNT - 1;
     if (key === 'esc') {
       this.state.modal = null;
       return;
@@ -2381,6 +2383,14 @@ export class TuiApp {
         this.cycleTokenField(modal, delta);
         return;
       }
+      // Tags et items : proposer ceux qui existent déjà, sans interdire d'en écrire un.
+      if ((key === 'left' || key === 'right') && (modal.focus === 1 || modal.focus === 2)) {
+        const delta = key === 'left' ? -1 : 1;
+        if (modal.focus === 1) modal.fields.tags = cycleList(modal.fields.tags, this.state.tags, delta);
+        else modal.fields.items = cycleList(modal.fields.items, this.state.items.map((item) => item.name), delta);
+        modal.error = undefined;
+        return;
+      }
       if (key === 'left' || key === 'right') return;
     }
     if (key === 'enter') {
@@ -2394,16 +2404,13 @@ export class TuiApp {
     }
     if (modal.focus >= 3) return;
     const fields = modal.fields;
-    const write = (current: string, next: string): void => {
+    const write = (_current: string, next: string): void => {
       if (modal.focus === 0) fields.name = next;
       else if (modal.focus === 1) fields.tags = next;
-      else if (modal.focus === 2) fields.items = next;
-      else if (modal.focus === 3) fields.types = next;
-      else if (modal.focus === 4) fields.ttl = next;
-      else fields.uses = next;
+      else fields.items = next;
       modal.error = undefined;
     };
-    const current = [fields.name, fields.tags, fields.items, fields.types, fields.ttl, fields.uses][modal.focus] ?? '';
+    const current = [fields.name, fields.tags, fields.items][modal.focus] ?? '';
     if (key === 'backspace') write(current, current.slice(0, -1));
     else if (key === 'ctrl+u') write(current, '');
     else if (isPrintable(key)) write(current, current + key);
@@ -2419,7 +2426,8 @@ export class TuiApp {
       return;
     }
     if (modal.focus === 4) fields.ttl = cycleChoice(TOKEN_TTL_CHOICES, fields.ttl, delta);
-    else fields.uses = cycleChoice(tokenUseChoices(), fields.uses, delta);
+    else if (modal.focus === 5) fields.uses = cycleChoice(tokenUseChoices(), fields.uses, delta);
+    else fields.sensitive = fields.sensitive === 'oui' ? '' : 'oui';
   }
 
   private async submitToken(modal: Extract<Modal, { kind: 'token-create' }>): Promise<void> {
@@ -2455,7 +2463,15 @@ export class TuiApp {
     this.state.busy = true;
     this.render();
     try {
-      const created = await this.client.createToken({ name, tags, types, items, ttlSeconds, uses });
+      const created = await this.client.createToken({
+        name,
+        tags,
+        types,
+        items,
+        ttlSeconds,
+        uses,
+        sensitiveOk: fields.sensitive === 'oui',
+      });
       this.state.tokens = await this.client.tokens();
       this.state.modal = {
         kind: 'token',
@@ -2745,10 +2761,14 @@ export class TuiApp {
     }
 
     if (key === 'left' || key === 'right') {
+      const delta = key === 'right' ? 1 : -1;
       if (modal.focus === 1) {
         const index = ITEM_TYPES.indexOf(modal.fields.type);
-        const delta = key === 'right' ? 1 : -1;
         modal.fields.type = ITEM_TYPES[(index + delta + ITEM_TYPES.length) % ITEM_TYPES.length]!;
+      } else if (modal.focus === 5) {
+        // Les tags qui existent déjà, ou rien pour en écrire un nouveau.
+        modal.fields.tags = cycleList(modal.fields.tags, this.state.tags, delta);
+        modal.error = undefined;
       }
       return;
     }

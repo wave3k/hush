@@ -65,6 +65,7 @@ export const tokenForm = (): Form =>
     choice('types', t('Types'), [ALL, ...ITEM_TYPES], ALL),
     choice('ttl', t('Durée'), TOKEN_TTL_CHOICES, '1h'),
     choice('uses', t('Usages'), TOKEN_USES, '200'),
+    choice('sensitive', t('Sensibles'), [t('non'), t('oui')], t('non')),
   ]);
 
 export const passwordForm = (): Form =>
@@ -104,6 +105,7 @@ export function tokenOptions(entry: Form): CreateTokenOptions {
     types: isItemType(type) ? [type] : [],
     ttlSeconds: parseTtl(read(entry, 'ttl')),
     uses: uses === ALL ? null : Number(uses),
+    sensitiveOk: read(entry, 'sensitive') === t('oui'),
   };
 }
 
