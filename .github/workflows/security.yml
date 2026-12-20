@@ -17,7 +17,7 @@ concurrency:
 jobs:
   dependencies:
     name: Dependency audit
-    runs-on: instabox-medium
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,7 +31,7 @@ jobs:
 
   secrets:
     name: Secret scan
-    runs-on: instabox-medium
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     # On pull requests, gitleaks lists the PR's commits through the API.
     permissions:
@@ -51,7 +51,7 @@ jobs:
     # Code scanning needs GitHub Advanced Security on private repositories;
     # the job switches itself on once the repository is public.
     if: ${{ !github.event.repository.private }}
-    runs-on: instabox-medium
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
