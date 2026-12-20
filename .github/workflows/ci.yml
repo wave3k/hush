@@ -21,9 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux x64, os: ubuntu-latest }
+          - { name: Linux x64, os: instabox-medium }
           - { name: Linux arm64, os: ubuntu-24.04-arm }
-          - { name: macOS arm64, os: macos-15 }
+          - { name: macOS arm64, os: instabox-macos }
           - { name: macOS x64, os: macos-15-intel }
           - { name: Windows x64, os: windows-latest }
     steps:
@@ -35,7 +35,7 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - name: Translations are complete
-        if: ${{ matrix.os == 'ubuntu-latest' }}
+        if: ${{ matrix.name == 'Linux x64' }}
         run: python3 scripts/check-i18n.py
       - run: bun run typecheck
       - run: bun run build
