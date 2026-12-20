@@ -86,7 +86,7 @@ never touches your shell files. The PowerShell script installs `hush.exe` in
 `%LOCALAPPDATA%\Programs\Hush`, adds that folder to your user PATH (not the
 machine PATH; `HUSH_NO_MODIFY_PATH=1` skips it) and never asks for administrator
 rights. Read them first if you like: [install.sh](install.sh) and
-[install.ps1](install.ps1). Pin a version with `HUSH_VERSION=0.2.1`, or choose the
+[install.ps1](install.ps1). Pin a version with `HUSH_VERSION=0.2.2`, or choose the
 folder with `HUSH_INSTALL_DIR`.
 
 To check the download by hand instead: each release carries one binary per
@@ -96,14 +96,14 @@ attestation. **Verify the download before installing it.** The example below is
 for Linux x64; on macOS, use the matching name and `shasum -a 256 -c SHA256SUMS`;
 on Windows, `Get-FileHash -Algorithm SHA256 hush-windows-x64.exe`.
 
-**Windows is new in 0.2.1.** The test suite passes there (14 tests that rely on POSIX features are skipped), but Hush cannot
+**Windows is new in 0.2.2.** The test suite passes there (14 tests that rely on POSIX features are skipped), but Hush cannot
 check file permissions on Windows (there are no 0600 bits; the folder of your user
 profile is private by default, and `hush doctor` says it did not check), and the
 remote-vault path over `ssh.exe` is covered by fewer tests than on Linux. Tell us
 what you find.
 
 ```bash
-VERSION=0.2.1
+VERSION=0.2.2
 curl -fLO "https://github.com/wave3k/hush/releases/download/v$VERSION/hush-linux-x64"
 curl -fLO "https://github.com/wave3k/hush/releases/download/v$VERSION/SHA256SUMS"
 sha256sum -c SHA256SUMS                # must print: hush-linux-x64: OK

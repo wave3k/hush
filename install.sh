@@ -14,7 +14,7 @@
 # It never uses sudo and never edits your shell files.
 #
 # Options, as environment variables:
-#   HUSH_VERSION      version to install, e.g. 0.2.1 (default: the latest release)
+#   HUSH_VERSION      version to install, e.g. 0.2.2 (default: the latest release)
 #   HUSH_INSTALL_DIR  where to put the binary
 #
 # The checksum proves the download matches the release page. To check that the

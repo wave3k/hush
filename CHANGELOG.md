@@ -9,6 +9,15 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+## [0.2.2] — 2026-12-20
+
+The first release built from the public repository, so the binary carries a
+build provenance attestation (`gh attestation verify`), which 0.2.0 could not
+have. 0.2.1 was prepared but never published: its changes are part of this
+release. The repository's earlier history was not carried over. Upgrading from
+0.2.0 needs no step; from 0.1.0, read the 0.2.0 section of CHANGELOG.md first
+(back up the vault before upgrading).
+
 ### Added
 
 - `hush init --provisional`: an agent can set the vault up with a simple password
@@ -17,17 +26,6 @@ identifiers, so existing vaults keep opening.
   sign-in, and the recovery key is created then, so the installer never sees it.
   `hush passwd` does the same on the command line, and `hush status` flags a
   provisional vault.
-
-## [0.2.1] — 2026-12-13
-
-The first release built from the public repository, so the binary carries a
-build provenance attestation (`gh attestation verify`), which 0.2.0 could not
-have. The repository's earlier history was not carried over. Upgrading from
-0.2.0 needs no step; from 0.1.0, read the 0.2.0 section of CHANGELOG.md first
-(back up the vault before upgrading).
-
-### Added
-
 - TUI: when a vault of this machine and at least one remote vault exist, `hush`
   opens on a start page to choose which one to open (arrows or 1–9, `n` to
   link another). It is skipped with `--context` or `HUSH_PASSWORD`. The choice
