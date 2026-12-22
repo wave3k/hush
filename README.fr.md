@@ -91,7 +91,7 @@ PowerShell installe `hush.exe` dans `%LOCALAPPDATA%\Programs\Hush`, ajoute ce
 dossier à ton PATH utilisateur (pas à celui de la machine ; `HUSH_NO_MODIFY_PATH=1`
 l'évite) et ne demande jamais les droits administrateur. Lis-les d'abord si tu
 veux : [install.sh](install.sh) et [install.ps1](install.ps1). Fixe une version
-avec `HUSH_VERSION=0.2.2`, ou le dossier avec `HUSH_INSTALL_DIR`.
+avec `HUSH_VERSION=0.2.3`, ou le dossier avec `HUSH_INSTALL_DIR`.
 
 Pour vérifier le téléchargement à la main : chaque release publie un binaire par
 plateforme (`hush-linux-x64`, `hush-linux-arm64`, `hush-darwin-arm64`,
@@ -108,7 +108,7 @@ vérifié), et le chemin des coffres distants par `ssh.exe` est couvert par moin
 tests que sous Linux. Dis-nous ce que tu trouves.
 
 ```bash
-VERSION=0.2.2
+VERSION=0.2.3
 curl -fLO "https://github.com/wave3k/hush/releases/download/v$VERSION/hush-linux-x64"
 curl -fLO "https://github.com/wave3k/hush/releases/download/v$VERSION/SHA256SUMS"
 sha256sum -c SHA256SUMS                # doit afficher : hush-linux-x64: OK

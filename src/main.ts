@@ -391,7 +391,7 @@ async function cmdInit(flags: Record<string, FlagValue>): Promise<void> {
       }
       ui.out();
       ui.out(`${ui.ok('✓')} ${t('Coffre provisoire créé : {path}', { path: ui.bright(result.path) })}`);
-      ui.out(`  empreinte ${ui.accent(fingerprint(result.vaultId))}`);
+      ui.out(`  ${t('empreinte ')}${ui.accent(fingerprint(result.vaultId))}`);
       if (generated) ui.out(`  ${t('mot de passe provisoire')} ${ui.bright(password)}`);
       ui.out();
       ui.out(ui.warn(t('  Dis à ton propriétaire d’ouvrir « hush » : il se connecte avec ce mot de passe,')));
@@ -413,7 +413,7 @@ async function cmdInit(flags: Record<string, FlagValue>): Promise<void> {
     ui.out();
     ui.out(`${ui.ok('✓')} ${t('Coffre créé : {path}', { path: ui.bright(result.path) })}`);
     ui.out(ui.dim(`  Argon2id · ${result.kdf.memoryKiB / 1024} ${t('Mio')} · ${result.kdf.iterations} ${t('passes')}`));
-    ui.out(`  empreinte ${ui.accent(fingerprint(result.vaultId))}`);
+    ui.out(`  ${t('empreinte ')}${ui.accent(fingerprint(result.vaultId))}`);
     ui.out();
     printRecoveryWords(result.recoveryWords);
   } finally {
@@ -2648,6 +2648,13 @@ async function main(): Promise<void> {
       return;
     }
     await openTui(flags);
+    return;
+  }
+
+  // `hush <commande> --help` affiche l'aide : sans ce garde-fou, la commande
+  // s'exécutait (« hush init --help » créait un coffre).
+  if (flags.help === true && command !== 'help') {
+    cmdHelp();
     return;
   }
 

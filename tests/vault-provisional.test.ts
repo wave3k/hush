@@ -92,3 +92,28 @@ describe('coffre provisoire', () => {
     expect(add.code).toBe(0);
   });
 });
+
+describe('aide et langue de hush init', () => {
+  test('--help sur une commande affiche l’aide sans l’exécuter', () => {
+    const home = newHome();
+    const res = run(['init', '--help', '--home', home], { HUSH_PASSWORD: 'simple' });
+    expect(res.code).toBe(0);
+    expect(res.out).toContain('hush init');
+    // Aucun coffre n'a été créé.
+    expect(run(['status', '--json', '--home', home]).out).not.toContain('"initialized":true');
+    // passwd ne demande pas de mot de passe : il rend l'aide.
+    const passwd = run(['passwd', '--help', '--home', home]);
+    expect(passwd.code).toBe(0);
+    expect(passwd.out).toContain('hush passwd');
+  });
+
+  test('HUSH_LANG=en : « fingerprint », jamais « empreinte »', () => {
+    for (const extra of [['--provisional'], []]) {
+      const home = newHome();
+      const res = run(['init', ...extra, '--home', home], { HUSH_PASSWORD: 'simple', HUSH_LANG: 'en' });
+      expect(res.code).toBe(0);
+      expect(res.out).toContain('fingerprint');
+      expect(res.out).not.toContain('empreinte');
+    }
+  });
+});

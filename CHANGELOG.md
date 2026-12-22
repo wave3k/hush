@@ -9,6 +9,16 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+## [0.2.3] — 2026-12-22
+
+### Fixed
+
+- `hush <command> --help` now prints the help instead of running the command.
+  Before, `hush init --help` created a vault and `hush passwd --help` asked for
+  a password.
+- `hush init` printed the French word « empreinte » in English; it now says
+  « fingerprint » (also for `hush init --provisional`).
+
 ## [0.2.2] — 2026-12-20
 
 The first release built from the public repository, so the binary carries a
