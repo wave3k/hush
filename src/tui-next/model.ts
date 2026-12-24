@@ -3,6 +3,7 @@
  * L'état de la nouvelle TUI et ce que fait chaque touche. Rien ici ne dessine ni
  * ne parle au coffre : `handleKey` modifie l'état et dit quoi demander ensuite.
  */
+import { MIN_COLS, MIN_ROWS } from '../tui/screens.ts';
 import type { AuditReport } from '../audit.ts';
 import type { ClientInfo } from '../broker/protocol.ts';
 import type { ItemFull, ItemSummary } from '../ops.ts';
@@ -45,6 +46,8 @@ export type Modal =
   | Form
   | { kind: 'confirm'; title: string; message: string; act: Act; openedAt: number }
   | { kind: 'notice'; title: string; lines: Array<{ text: string; tone: 'text' | 'bright' | 'dim' | 'amber' | 'red' | 'green' }>; copy: string | null }
+  /** Une clé de secours neuve : affichée une seule fois, elle ne se ferme pas par mégarde. */
+  | { kind: 'recovery'; words: string[]; openedAt: number }
   | { kind: 'history'; name: string; versions: VersionInfo[] | null; sel: number }
   | { kind: 'help' };
 
@@ -122,8 +125,10 @@ export const initialState = (context = 'local'): State => ({
 
 /** Tout ce qui venait du coffre quitte la mémoire de l'écran. */
 export function forget(state: State): void {
-  const { context, later, settings } = state;
+  const { context, later, settings, modal, modalAt } = state;
   Object.assign(state, initialState(context), { later, settings, toast: null });
+  // Les 24 mots n'existent nulle part ailleurs : gardés, et masqués tant que c'est verrouillé.
+  if (modal?.kind === 'recovery') Object.assign(state, { modal, modalAt });
 }
 
 export interface Folder {
@@ -255,12 +260,17 @@ function formKey(state: State, form: Form, key: Key): Command {
   return REDRAW;
 }
 
-function modalKey(state: State, modal: Modal, key: Key, now: number): Command {
+function modalKey(state: State, modal: Modal, key: Key, size: { cols: number; rows: number }, now: number): Command {
   if (modal.kind === 'form') return formKey(state, modal, key);
   const close = (): Command => {
     state.modal = null;
     return REDRAW;
   };
+  if (modal.kind === 'recovery') {
+    // « n » (noté) seulement, après un délai, et jamais quand l'écran est trop petit pour les montrer.
+    if (key.name !== 'n' || now - modal.openedAt < CONFIRM_ARM_MS || size.cols < MIN_COLS || size.rows < MIN_ROWS) return NONE;
+    return close();
+  }
   if (modal.kind === 'confirm') {
     if (key.name === 'escape' || key.name === 'n') return close();
     // « o » seulement : Entrée ne détruit rien.
@@ -474,7 +484,7 @@ export function handleKey(state: State, key: Key, size: { cols: number; rows: nu
     return REDRAW;
   }
 
-  if (state.modal) return modalKey(state, state.modal, key, now);
+  if (state.modal) return modalKey(state, state.modal, key, size, now);
 
   if (state.searching) {
     if (key.name === 'escape') {

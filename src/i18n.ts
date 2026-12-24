@@ -394,6 +394,8 @@ export const EN: Record<string, string> = {
   "Note les 24 mots avant de continuer.": "Write down the 24 words before continuing.",
   "Nouveau mot de passe maître : ": "New master password: ",
   "Nouvelle clé de secours": "New recovery key",
+  "Affichés une seule fois : recopie-les sur papier.": "Shown only once: copy them onto paper.",
+  "j’ai noté les 24 mots": "I wrote down the 24 words",
   "Pour ce shell, colle :": "For this shell, paste:",
   "Pour la relire plus tard : hush backup verify <fichier>": "To read it again later: hush backup verify <file>",
   "Pourquoi (montré à l'humain)": "Why (shown to the human)",
