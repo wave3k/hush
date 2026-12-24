@@ -287,6 +287,38 @@ describe('pages et fenêtres', () => {
   });
 });
 
+describe('clé de secours neuve', () => {
+  const words = Array.from({ length: 24 }, (_, i) => `mot${String(i + 1).padStart(2, '0')}xx`);
+  const shown = (): State => {
+    const state = unlocked();
+    openModal(state, { kind: 'recovery', words, openedAt: 0 }, 0);
+    return state;
+  };
+
+  test('les 24 mots tiennent à la taille minimale', async () => {
+    const frame = await render(shown(), 56, 15);
+    for (const word of words) expect(frame).toContain(word);
+  });
+
+  test('seul « n » la ferme, pas tout de suite, et pas sur un écran trop petit', () => {
+    const state = shown();
+    for (const key of ['escape', 'return', 'q', 'o']) press_(state, key);
+    handleKey(state, { name: 'n', sequence: 'n' }, size, CONFIRM_ARM_MS - 1);
+    handleKey(state, { name: 'n', sequence: 'n' }, { cols: 50, rows: 12 }, CONFIRM_ARM_MS);
+    expect(state.modal?.kind).toBe('recovery');
+    handleKey(state, { name: 'n', sequence: 'n' }, size, CONFIRM_ARM_MS);
+    expect(state.modal).toBeNull();
+  });
+
+  test('un verrouillage la masque sans la perdre', async () => {
+    const state = shown();
+    forget(state);
+    expect(await render(state)).not.toContain('mot01xx');
+    state.locked = false;
+    expect(await render(state)).toContain('mot24xx');
+  });
+});
+
 describe('partie native', () => {
   const dirs: string[] = [];
   afterEach(() => {

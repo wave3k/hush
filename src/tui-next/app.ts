@@ -20,7 +20,7 @@ import { formatDate } from '../output.ts';
 import { safeText } from '../text.ts';
 import { TuiClient } from '../tui/client.ts';
 import { GRANT_TTL_CHOICES, GRANT_USES_CHOICES, onlyDeleted, sameRequestView } from '../tui/state.ts';
-import { itemForm, itemOptions, newPassword, read, tokenOptions, type Form } from './forms.ts';
+import { itemForm, itemOptions, newPassword, passwordForm, read, tokenOptions, type Form } from './forms.ts';
 import { clampSelection, forget, goTo, handleKey, initialState, open, paste, PAGES, type Act, type Command, type Modal, type Page, type State } from './model.ts';
 import { Painter } from './painter.ts';
 import { nextRequest, openRequest, sheet, type RequestView } from './request.ts';
@@ -139,6 +139,11 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
     state.unlockedAt = Date.now();
     state.pageAt = Date.now();
     await loadItems();
+    // Coffre installé par un agent : la première connexion propose de choisir son mot de passe.
+    if (!state.modal && client.isProvisional()) {
+      open(state, passwordForm());
+      say(t('coffre provisoire : choisis ton mot de passe'));
+    }
     // Lus d'avance : ces pages s'ouvrent alors sans attente. Pas le journal, dont la lecture est consignée.
     void Promise.all([load('tokens'), load('devices')]).catch(() => undefined);
   };
@@ -274,8 +279,10 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
         await load('tokens');
       } else if (action.type === 'passwd') {
         const { current, next } = newPassword(form);
-        await client.changePassword(current, next);
+        const words = await client.changePassword(current, next);
         close();
+        // Coffre provisoire : la clé de secours vient d'être remplacée. Affichée même si le coffre s'est verrouillé entre-temps.
+        if (words) open(state, { kind: 'recovery', words, openedAt: Date.now() });
         say(next.length < 12 ? t('mot de passe changé — il est court') : t('mot de passe changé'), 'green');
       } else {
         const report = await client.doctor(read(form, 'password'));

@@ -92,6 +92,18 @@ export function drawModal(p: Painter, state: State, now: number): void {
     return;
   }
 
+  if (modal.kind === 'recovery') {
+    // Trois colonnes, neuf lignes : les 24 mots tiennent dès la taille minimale.
+    const at = frame(p, state, now, 56, 13, t('Nouvelle clé de secours'), 'amber');
+    if (!at.ready) return;
+    p.put(at.x + 3, at.y + 2, t('Affichés une seule fois : recopie-les sur papier.'), 'amber', { bg: 'panel', max: at.w - 4 });
+    modal.words.forEach((word, i) => {
+      p.put(at.x + 3 + (i % 3) * 16, at.y + 3 + Math.floor(i / 3), `${String(i + 1).padStart(2)}. ${word}`, 'bright', { bg: 'panel' });
+    });
+    hint(p, at, [['n', t('j’ai noté les 24 mots')]]);
+    return;
+  }
+
   if (modal.kind === 'notice') {
     const inner = Math.min(68, p.cols - 6);
     const lines = modal.lines.flatMap((line) =>
