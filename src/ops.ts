@@ -182,7 +182,7 @@ export type AdminDataOp =
   | { op: 'audit.export'; keepDays: number; dest: string }
   | { op: 'audit.prune'; keepDays: number; archive: string; dryRun?: boolean }
   | { op: 'requests'; pendingOnly?: boolean }
-  | { op: 'approve'; id: string; ttlSeconds?: number | null; uses?: number | null; allowSensitive?: boolean }
+  | { op: 'approve'; id: string; digest: string; ttlSeconds?: number | null; uses?: number | null; allowSensitive?: boolean }
   | { op: 'deny'; id: string };
 
 export const ADMIN_DATA_OPS = new Set(['invite', 'clients', 'unpair', 'token.create', 'token.list', 'token.revoke', 'token.rotate', 'token.purge', 'audit', 'backup', 'audit.retention', 'audit.export', 'audit.prune', 'requests', 'approve', 'deny']);
@@ -328,7 +328,12 @@ function runAdmin(ctx: VaultContext, op: AdminDataOp, actor?: AuditActor): unkno
       return listRequests(ctx, { pendingOnly: op.pendingOnly === true });
 
     case 'approve':
-      return approveRequest(ctx, op.id, { ttlSeconds: op.ttlSeconds, uses: op.uses, allowSensitive: op.allowSensitive === true });
+      return approveRequest(ctx, op.id, {
+        digest: op.digest,
+        ttlSeconds: op.ttlSeconds,
+        uses: op.uses,
+        allowSensitive: op.allowSensitive === true,
+      });
 
     case 'deny':
       return denyRequest(ctx, op.id);

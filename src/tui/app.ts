@@ -498,6 +498,7 @@ export class TuiApp {
           try {
             await this.client.approve(
               fresh.id,
+              fresh.digest,
               GRANT_TTL_CHOICES[modal.ttlSel],
               GRANT_USES_CHOICES[modal.usesSel],
               fresh.sensitive.length > 0,

@@ -31,13 +31,20 @@ from modifying the rows of the file.
 
 ### What does not hold against an agent that writes the file
 
-- **Its quota and expiry, for what it already holds.** The usage count is
-  written by the agent itself, without the VMK. It can raise `uses_left` or push
-  back `expires_at` and keep **reading the keys it has already received**, until
-  the next human operation: that operation sees the invalid tag, destroys its
-  keys and renews the content keys. It never obtains a new key. Quota and
-  lifetime are therefore **safeguards against an agent that respects the tool**,
-  not a barrier against a hostile agent of the same account.
+- **Its usage quota, for what it already holds.** The count is written by the
+  agent itself, without the VMK, so it cannot be authenticated. It can be put
+  back to any value up to the one granted, and the token keeps **reading the
+  items it received when it was created**, including their later values, until
+  it expires or you revoke it. For that reason a token with a quota **never
+  receives a key after its creation**: secrets added later under its tags are not
+  given to it. Raising the count above the grant is detected and destroys the
+  token. A token holder who can read the file does not even have to spend a use:
+  it can decrypt those items itself.
+- **Its expiry, for what it already holds.** Pushing back `expires_at` breaks the
+  token's tag: the next human operation destroys its keys and renews the content
+  keys. Until then it can read what it holds.
+- Quota and lifetime are therefore **safeguards against an agent that respects
+  the tool**, not a barrier against a hostile agent of the same account.
 - **Recent log entries** (before the next anchor): it can erase them or add fake
   ones.
 - **Replacing the entire file** with an older copy, consistent with its own seal.

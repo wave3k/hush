@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { EN, t } from './i18n.ts';
+import { t } from './i18n.ts';
 import type { Database } from 'bun:sqlite';
 import type { KeyObject } from 'node:crypto';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { appendAudit, auditPrivateKey, auditPublicKey } from './audit.ts';
 import { fromUtf8, utf8 } from './crypto.ts';
 import { atomic } from './db.ts';
@@ -58,6 +58,13 @@ export interface AccessRequest extends RequestBody {
   matches: number | null;
   /** Secrets sensibles (clé SSH, seed, codes de secours) dans ce périmètre. */
   sensitive: string[];
+  /**
+   * Empreinte de ce qui a été lu : contenu de la demande et clé du demandeur.
+   * « approve » l'exige. La table est hors du sceau et le contenu est chiffré
+   * vers une clé publique : entre la lecture et l'accord, les deux sont
+   * remplaçables par qui écrit le fichier.
+   */
+  digest: string;
 }
 
 interface RequestRow {
@@ -70,6 +77,11 @@ interface RequestRow {
   decided_at: number | null;
   token_id: string | null;
   grant_enc: Uint8Array | null;
+}
+
+function requestDigest(id: string, body: RequestBody, pubkey: Uint8Array): string {
+  const parts = [id, body.kind, body.target, body.reason, body.requester, Buffer.from(pubkey).toString('base64')];
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
 const bodyInfo = (id: string) => `hush/request/v1:${id}`;
@@ -211,6 +223,7 @@ function readRow(ctx: VaultContext, row: RequestRow, key: KeyObject): AccessRequ
     ...body,
     matches,
     sensitive,
+    digest: requestDigest(row.id, body, new Uint8Array(row.pubkey)),
     id: row.id,
     created_at: row.created_at,
     expires_at: row.expires_at,
@@ -262,6 +275,8 @@ export function getRequest(ctx: VaultContext, id: string): AccessRequest {
 }
 
 export interface ApproveOptions {
+  /** `digest` de la demande telle que l'humain l'a lue. */
+  digest: string;
   ttlSeconds?: number | null;
   /** null = illimité ; absent = défaut selon le type de demande. */
   uses?: number | null;
@@ -272,20 +287,17 @@ export interface ApproveOptions {
   allowSensitive?: boolean;
 }
 
-export const SENSITIVE_REFUSAL = 'secrets sensibles';
-
-/** Le refus peut venir d'un démon réglé sur une autre langue : on reconnaît les deux. */
-export const isSensitiveRefusal = (message: string): boolean =>
-  [SENSITIVE_REFUSAL, EN[SENSITIVE_REFUSAL]].some((start) => start !== undefined && message.startsWith(start));
-
 /**
  * Accorde la demande : un jeton limité à ce qui est demandé, chiffré pour le
  * seul demandeur. À appeler dans une transaction (executeAdminOp).
  */
-export function approveRequest(ctx: VaultContext, id: string, options: ApproveOptions = {}): AccessRequest {
+export function approveRequest(ctx: VaultContext, id: string, options: ApproveOptions): AccessRequest {
   const request = getRequest(ctx, id);
   id = request.id;
   if (request.status !== 'pending') throw new HushError(t('demande {id} déjà {status}', { id, status: statusLabel(request.status) }));
+  if (options.digest !== request.digest) {
+    throw new HushError(t('la demande a changé depuis sa lecture, ou le client est trop ancien — relis-la (hush pending) avant d’accorder'));
+  }
   if (request.sensitive.length > 0 && options.allowSensitive !== true) {
     throw new HushError(
       `${t('secrets sensibles')} ${t('dans ce périmètre : {names} — accepte-les explicitement (--allow-sensitive)', { names: request.sensitive.join(', ') })}`,

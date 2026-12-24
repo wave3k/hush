@@ -209,7 +209,7 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
         view.error = t('l’avertissement ne tient pas à l’écran — agrandis le terminal');
         return;
       }
-      await client.approve(fresh.id, GRANT_TTL_CHOICES[view.ttlSel]!, GRANT_USES_CHOICES[view.usesSel]!, fresh.sensitive.length > 0);
+      await client.approve(fresh.id, fresh.digest, GRANT_TTL_CHOICES[view.ttlSel]!, GRANT_USES_CHOICES[view.usesSel]!, fresh.sensitive.length > 0);
     }
 
     const open = state.request;

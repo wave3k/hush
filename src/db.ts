@@ -588,6 +588,8 @@ export interface TokenRow {
   items: string[];
   /** Lu dans le périmètre chiffré (voir `TokenScope.sensitiveOk`). */
   sensitiveOk?: boolean;
+  /** Quota accordé à la création, lu dans le périmètre chiffré ; absent : jeton antérieur à ce champ. */
+  quota?: number | null;
   skVmk: Uint8Array;
   skToken: Uint8Array;
   createdAt: number;

@@ -12,9 +12,9 @@ import { openDb } from '../src/db.ts';
 import { execAllowed, HushMcp } from '../src/mcp.ts';
 import { executeAdminOp } from '../src/ops.ts';
 import {
-  approveRequest,
   createRequest,
   denyRequest,
+  getRequest,
   listRequests,
   pollRequest,
   sweepRequests,
@@ -26,6 +26,7 @@ import { addItem, initVault, unlockVault, type VaultContext } from '../src/vault
 import { VERSION } from '../src/version.ts';
 import pkg from '../package.json';
 import { removeDir } from './support/rm.ts';
+import { approveAsShown } from './support/approve.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const PASSWORD = 'correct horse battery staple';
@@ -79,7 +80,7 @@ describe('demandes d’accès', () => {
     const { ctx } = await setup();
     const keys = generateKeyPair();
     const id = createRequest(ctx.db, body('github'), keys.publicRaw);
-    const approved = approveRequest(ctx, id.slice(0, 4), { allowSensitive: true });
+    const approved = approveAsShown(ctx, id.slice(0, 4), { allowSensitive: true });
     expect(approved.status).toBe('approved');
     expect(approved.token).toMatchObject({ uses_left: 1, name: `mcp:essai #${id}` });
 
@@ -99,7 +100,7 @@ describe('demandes d’accès', () => {
     const { ctx } = await setup();
     const keys = generateKeyPair();
     const id = createRequest(ctx.db, body('ci', 'tag'), keys.publicRaw);
-    const approved = approveRequest(ctx, id, { ttlSeconds: 300, allowSensitive: true });
+    const approved = approveAsShown(ctx, id, { ttlSeconds: 300, allowSensitive: true });
     expect(approved.token?.uses_left).toBeNull();
 
     const token = pollRequest(ctx.db, id, keys.privateKey, keys.publicRaw).token!;
@@ -114,10 +115,10 @@ describe('demandes d’accès', () => {
     const denied = createRequest(ctx.db, body('github'), keys.publicRaw);
     denyRequest(ctx, denied);
     expect(pollRequest(ctx.db, denied, keys.privateKey, keys.publicRaw)).toMatchObject({ status: 'denied', token: null });
-    expect(() => approveRequest(ctx, denied)).toThrow('déjà refusée');
+    expect(() => approveAsShown(ctx, denied)).toThrow('déjà refusée');
 
     const missing = createRequest(ctx.db, body('inexistant'), keys.publicRaw);
-    expect(() => approveRequest(ctx, missing)).toThrow('aucun secret');
+    expect(() => approveAsShown(ctx, missing)).toThrow('aucun secret');
 
     const late = createRequest(ctx.db, body('github'), keys.publicRaw);
     sweepRequests(ctx.db, Date.now() + 11 * 60 * 1000);
@@ -128,7 +129,7 @@ describe('demandes d’accès', () => {
     const { ctx } = await setup();
     const keys = generateKeyPair();
     const id = createRequest(ctx.db, body('github'), keys.publicRaw);
-    await executeAdminOp(ctx, { op: 'approve', id, uses: 3, allowSensitive: true }, LOCAL);
+    await executeAdminOp(ctx, { op: 'approve', id, digest: getRequest(ctx, id).digest, uses: 3, allowSensitive: true }, LOCAL);
 
     const entry = readAudit(ctx).entries[0];
     expect(entry).toMatchObject({ action: 'approve', item: { name: 'github' }, outcome: 'ok' });
@@ -209,7 +210,7 @@ describe('serveur MCP', () => {
       request = listRequests(ctx, { pendingOnly: true })[0];
     }
     expect(request).toMatchObject({ target: 'github', requester: 'mcp:essai', reason: 'déployer' });
-    approveRequest(ctx, request!.id, { allowSensitive: true });
+    approveAsShown(ctx, request!.id, { allowSensitive: true });
 
     const result = await waiting;
     expect(result.error).toBe(false);

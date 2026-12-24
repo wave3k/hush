@@ -14,10 +14,11 @@ import { insertClient, openDb } from '../src/db.ts';
 import { HushMcp } from '../src/mcp.ts';
 import { RemoteBackend } from '../src/mcpBackend.ts';
 import { executeAdminOp } from '../src/ops.ts';
-import { approveRequest, denyRequest, listRequests } from '../src/requests.ts';
+import { denyRequest, listRequests } from '../src/requests.ts';
 import { addItem, initVault, unlockVault, type VaultContext } from '../src/vault.ts';
 import { removeDir } from './support/rm.ts';
 import { WINDOWS } from './support/platform.ts';
+import { approveAsShown } from './support/approve.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const PASSWORD = 'correct horse battery staple';
@@ -89,7 +90,7 @@ describe.skipIf(WINDOWS)('MCP contre un coffre distant', () => {
     const [pending] = listRequests(ctx, { pendingOnly: true });
     expect(pending).toMatchObject({ kind: 'item', target: 'github', reason: 'déployer', status: 'pending' });
     expect(pending!.requester).toBe('mcp:essai');
-    approveRequest(ctx, pending!.id, { allowSensitive: true });
+    approveAsShown(ctx, pending!.id, { allowSensitive: true });
 
     const got = await call(mcp, 'hush_get_secret', { name: 'github' });
     expect(got.error).toBe(false);
@@ -122,7 +123,7 @@ describe.skipIf(WINDOWS)('MCP contre un coffre distant', () => {
       id = listRequests(ctx, { pendingOnly: true })[0]?.id ?? '';
     }
     expect(id).not.toBe('');
-    approveRequest(ctx, id, { allowSensitive: true });
+    approveAsShown(ctx, id, { allowSensitive: true });
 
     const res = await waiting;
     expect(res.error).toBe(false);
@@ -229,7 +230,7 @@ describe.skipIf(WINDOWS)('hush get --wait contre un coffre distant', () => {
       id = listRequests(ctx, { pendingOnly: true })[0]?.id ?? '';
     }
     expect(id).not.toBe('');
-    approveRequest(ctx, id, { allowSensitive: true });
+    approveAsShown(ctx, id, { allowSensitive: true });
 
     const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     expect(code).toBe(0);
