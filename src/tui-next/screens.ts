@@ -360,7 +360,8 @@ export function paint(p: Painter, state: State, now = Date.now()): Zone[] {
 
   footer(p, footerKeys(state));
   drawModal(p, state, now);
-  toast(p, state, now);
+  // Un message ne doit cacher aucun des 24 mots d'une clé de secours.
+  if (state.modal?.kind !== 'recovery') toast(p, state, now);
   requestOverlay(p, state, now);
   // Une fenêtre couvre la page : rien dessous n'est cliquable.
   return state.request || state.modal ? [] : zones;

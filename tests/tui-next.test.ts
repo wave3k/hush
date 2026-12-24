@@ -296,7 +296,11 @@ describe('clé de secours neuve', () => {
   };
 
   test('les 24 mots tiennent à la taille minimale', async () => {
-    const frame = await render(shown(), 56, 15);
+    const state = shown();
+    const now = Date.now();
+    // Le message « mot de passe changé » arrive en même temps : il ne doit rien couvrir.
+    state.toast = { text: 'mot de passe changé — il est court', tone: 'green', at: now - 1000, until: now + 3000 };
+    const frame = await render(state, 56, 15, now);
     for (const word of words) expect(frame).toContain(word);
   });
 
