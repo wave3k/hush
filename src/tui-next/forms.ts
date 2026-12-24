@@ -30,6 +30,8 @@ export interface Form {
   error: string | null;
   busy: boolean;
   submit: Submit;
+  /** Une fenêtre imposée : échap ne la ferme pas. */
+  forced?: boolean;
 }
 
 const form = (title: string, submit: Submit, fields: Field[]): Form => ({ kind: 'form', title, fields, focus: 0, error: null, busy: false, submit });
@@ -68,12 +70,15 @@ export const tokenForm = (): Form =>
     choice('sensitive', t('Sensibles'), [t('non'), t('oui')], t('non')),
   ]);
 
-export const passwordForm = (): Form =>
-  form(t('changer le mot de passe'), { type: 'passwd' }, [
+/** `forced` : le choix du mot de passe d'un coffre provisoire, qui ne se remet pas à plus tard. */
+export const passwordForm = (forced = false): Form => ({
+  ...form(forced ? t('choisis ton mot de passe') : t('changer le mot de passe'), { type: 'passwd' }, [
     secret('current', t('Actuel')),
     secret('next', t('Nouveau')),
     secret('confirm', t('Confirmation')),
-  ]);
+  ]),
+  forced,
+});
 
 export const doctorForm = (): Form => form(t('diagnostic'), { type: 'doctor' }, [secret('password', t('Mot de passe'))]);
 

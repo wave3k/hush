@@ -19,8 +19,8 @@ identifiers, so existing vaults keep opening.
   0.2.3 or earlier, check it there: it may not have been done.
 - New TUI (`HUSH_TUI=next`): choosing your password on a provisional vault
   replaced the recovery key without showing the 24 new words. They are now shown
-  until you confirm you wrote them down, and the password form opens at the first
-  sign-in. If you did this with 0.2.3 or earlier, you have no known recovery key:
+  until you confirm you wrote them down, and choosing a password is required at
+  the first sign-in. If you did this with 0.2.3 or earlier, you have no known recovery key:
   run `hush recovery-key`.
 
 ## [0.2.3] — 2026-12-22

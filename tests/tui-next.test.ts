@@ -9,7 +9,7 @@ import { createTestRenderer } from '@opentui/core/testing';
 import type { AccessRequest } from '../src/requests.ts';
 import { installLibrary, prepareOpenTui } from '../src/tui-next/native.ts';
 import { nextRequest, openRequest, press, sheet } from '../src/tui-next/request.ts';
-import { doctorForm, itemForm, itemOptions, read, tokenForm, tokenOptions } from '../src/tui-next/forms.ts';
+import { doctorForm, itemForm, itemOptions, passwordForm, read, tokenForm, tokenOptions } from '../src/tui-next/forms.ts';
 import { CONFIRM_ARM_MS, forget, handleKey, initialState, open as openModal, paste, type State } from '../src/tui-next/model.ts';
 import { Painter } from '../src/tui-next/painter.ts';
 import { animating, paint } from '../src/tui-next/screens.ts';
@@ -307,6 +307,19 @@ describe('clé de secours neuve', () => {
     handleKey(state, { name: 'n', sequence: 'n' }, { cols: 50, rows: 12 }, CONFIRM_ARM_MS);
     expect(state.modal?.kind).toBe('recovery');
     handleKey(state, { name: 'n', sequence: 'n' }, size, CONFIRM_ARM_MS);
+    expect(state.modal).toBeNull();
+  });
+
+  test('le choix du mot de passe d’un coffre provisoire ne se ferme pas, mais ^l verrouille', async () => {
+    const state = unlocked();
+    openModal(state, passwordForm(true), 0);
+    press_(state, 'escape');
+    expect(state.modal?.kind).toBe('form');
+    expect(await render(state)).not.toContain('annuler');
+    expect(press_(state, 'l', '', true)).toEqual({ kind: 'lock' });
+
+    openModal(state, passwordForm(), 0);
+    press_(state, 'escape');
     expect(state.modal).toBeNull();
   });
 

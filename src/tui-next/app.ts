@@ -141,7 +141,7 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
     await loadItems();
     // Coffre installé par un agent : la première connexion propose de choisir son mot de passe.
     if (!state.modal && client.isProvisional()) {
-      open(state, passwordForm());
+      open(state, passwordForm(true));
       say(t('coffre provisoire : choisis ton mot de passe'));
     }
     // Lus d'avance : ces pages s'ouvrent alors sans attente. Pas le journal, dont la lecture est consignée.
