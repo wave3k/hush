@@ -9,6 +9,15 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+### Fixed
+
+- With a remote vault selected (`hush use`, or `--context`), `hush token …`,
+  `invite`, `clients` and `unpair` acted on the vault of this machine and
+  reported success. They now act on the remote vault. `hush audit retention`
+  now refuses, like `audit export` and `audit prune`: run it on the vault's
+  machine. If you ran `token revoke` or `unpair` against a remote vault with
+  0.2.3 or earlier, check it there: it may not have been done.
+
 ## [0.2.3] — 2026-12-22
 
 ### Fixed

@@ -273,9 +273,13 @@ function readWithTokenLocal<T>(dir: string, op: DataOp, token: string): T {
   }
 }
 
-/** Opérations d'administration : toujours sur le coffre local. */
+/**
+ * Opérations d'administration sur le coffre de cette machine. Avec un coffre
+ * distant sélectionné, on refuse : agir en silence sur le coffre local ferait
+ * croire que le distant a changé. Ce qui passe par RPC utilise « adminCall ».
+ */
 async function withAdmin<T>(flags: Record<string, FlagValue>, op: AdminDataOp): Promise<T> {
-  const dir = home(flags);
+  const dir = requireLocalVault(flags, op.op);
   const session = shellSession();
   if (session) {
     const status = await tryCall<StatusPayload>(dir, { op: 'status', session });
@@ -1240,6 +1244,7 @@ function keepDays(flags: Record<string, FlagValue>): number {
 /** `hush audit retention` : montre le plan, ne supprime rien. */
 async function cmdAuditRetention(flags: Record<string, FlagValue>): Promise<void> {
   const days = keepDays(flags);
+  requireLocalVault(flags, 'audit');
   const plan = await withAdmin<{
     keep_days: number;
     total: number;
@@ -1501,7 +1506,7 @@ async function cmdDisconnect(flags: Record<string, FlagValue>, positional: strin
 // ---------------------------------------------------------------- appairage
 
 async function cmdInvite(flags: Record<string, FlagValue>): Promise<void> {
-  const result = await withAdmin<InvitePayload>(flags, { op: 'invite' });
+  const result = await adminCall<InvitePayload>(flags, { op: 'invite' });
 
   if (isJson(flags)) {
     ui.json(result);
@@ -1525,7 +1530,7 @@ async function cmdInvite(flags: Record<string, FlagValue>): Promise<void> {
 }
 
 async function cmdClients(flags: Record<string, FlagValue>): Promise<void> {
-  const clients = await withAdmin<ClientInfo[]>(flags, { op: 'clients' });
+  const clients = await adminCall<ClientInfo[]>(flags, { op: 'clients' });
 
   if (isJson(flags)) {
     ui.jsonLines(clients);
@@ -1552,11 +1557,11 @@ async function cmdUnpair(flags: Record<string, FlagValue>, positional: string[])
   if (!id) throw new HushError(t('usage : hush unpair <id>'));
 
   // L'identifiant affiché est tronqué : on résout le préfixe avant de révoquer.
-  const clients = await withAdmin<ClientInfo[]>(flags, { op: 'clients' });
+  const clients = await adminCall<ClientInfo[]>(flags, { op: 'clients' });
 
   const target = resolveId(clients, id, t('appareil'));
 
-  await withAdmin(flags, { op: 'unpair', id: target.id });
+  await adminCall(flags, { op: 'unpair', id: target.id });
 
   if (isJson(flags)) {
     ui.json({ removed: true, id: target.id });
@@ -1601,7 +1606,7 @@ async function cmdTokenCreate(flags: Record<string, FlagValue>): Promise<void> {
     sensitive_covered: boolean;
   }
 
-  const created = await withAdmin<TokenCreated>(flags, { op: 'token.create', options });
+  const created = await adminCall<TokenCreated>(flags, { op: 'token.create', options });
 
   if (isJson(flags)) {
     ui.json({ ...created, token: created.token });
@@ -1668,7 +1673,7 @@ async function cmdTokenCreate(flags: Record<string, FlagValue>): Promise<void> {
 }
 
 async function cmdTokenList(flags: Record<string, FlagValue>): Promise<void> {
-  const tokens = await withAdmin<ReturnType<typeof describeToken>[]>(flags, { op: 'token.list' });
+  const tokens = await adminCall<ReturnType<typeof describeToken>[]>(flags, { op: 'token.list' });
 
   if (isJson(flags)) {
     ui.jsonLines(tokens);
@@ -1699,14 +1704,14 @@ async function cmdTokenRevoke(flags: Record<string, FlagValue>, positional: stri
   const beneficiary = typeof flags.for === 'string' ? flags.for : null;
   if ((!id && !beneficiary) || (id && beneficiary)) throw new HushError(t('usage : hush token revoke <id> | --for <agent>'));
 
-  const tokens = await withAdmin<ReturnType<typeof describeToken>[]>(flags, { op: 'token.list' });
+  const tokens = await adminCall<ReturnType<typeof describeToken>[]>(flags, { op: 'token.list' });
 
   const targets = beneficiary
     ? tokens.filter((token) => token.status !== 'révoqué' && token.name === beneficiary)
     : [resolveId(tokens, id!, t('jeton'))];
   if (targets.length === 0) throw new HushError(t('aucun jeton à révoquer pour « {name} »', { name: beneficiary! }));
 
-  for (const target of targets) await withAdmin(flags, { op: 'token.revoke', id: target.id });
+  for (const target of targets) await adminCall(flags, { op: 'token.revoke', id: target.id });
 
   if (isJson(flags)) {
     ui.json(beneficiary ? { revoked: true, ids: targets.map((x) => x.id) } : { revoked: true, id: targets[0]!.id });
@@ -1718,7 +1723,7 @@ async function cmdTokenRevoke(flags: Record<string, FlagValue>, positional: stri
 }
 
 async function cmdTokenPurge(flags: Record<string, FlagValue>): Promise<void> {
-  const result = await withAdmin<{ removed: number; names: string[] }>(flags, { op: 'token.purge' });
+  const result = await adminCall<{ removed: number; names: string[] }>(flags, { op: 'token.purge' });
   if (isJson(flags)) {
     ui.json(result);
     return;
@@ -1734,12 +1739,12 @@ async function cmdTokenRotate(flags: Record<string, FlagValue>, positional: stri
   const id = positional[0];
   if (!id) throw new HushError(t('usage : hush token rotate <id>'));
 
-  const tokens = await withAdmin<ReturnType<typeof describeToken>[]>(flags, { op: 'token.list' });
+  const tokens = await adminCall<ReturnType<typeof describeToken>[]>(flags, { op: 'token.list' });
   const target = resolveId(tokens, id, t('jeton'));
 
   // Même opération côté démon et en local : avant, le démon recevait « token.list »
   // et la rotation n'avait jamais lieu.
-  const created = await withAdmin<{ token: string }>(flags, { op: 'token.rotate', id: target.id });
+  const created = await adminCall<{ token: string }>(flags, { op: 'token.rotate', id: target.id });
 
   if (typeof created?.token !== 'string') {
     throw new HushError(t('rotation échouée : aucun nouveau jeton reçu'));

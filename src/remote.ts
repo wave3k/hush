@@ -128,6 +128,13 @@ export async function rpcRaw<T>(entry: ContextEntry, request: Record<string, unk
 }
 
 /**
+ * Mot de passe accepté, gardé en mémoire le temps de la commande : « unpair » ou
+ * « token revoke » font plusieurs appels, et un mot de passe lu sur stdin ne se
+ * lit qu'une fois.
+ */
+const accepted = new Map<string, string>();
+
+/**
  * Exécute une opération sur un contexte distant.
  * Si le coffre distant est verrouillé, on demande le mot de passe une fois
  * et on rejoue la requête.
@@ -135,12 +142,13 @@ export async function rpcRaw<T>(entry: ContextEntry, request: Record<string, unk
 export async function rpcContext<T>(entry: ContextEntry, op: Op): Promise<T> {
   const { host } = { host: entry.target.replace(/^ssh:\/\//, '') };
   const token = envVar('TOKEN');
+  const known = envVar('PASSWORD') ?? accepted.get(entry.target);
 
   const first = await rpcTo(host, {
     ...op,
     client_id: entry.clientId,
     ...(token ? { token } : {}),
-    ...(envVar('PASSWORD') ? { password: envVar('PASSWORD') } : {}),
+    ...(known ? { password: known } : {}),
   });
 
   if (first.ok) return first.data as T;
@@ -149,7 +157,9 @@ export async function rpcContext<T>(entry: ContextEntry, op: Op): Promise<T> {
   if (!token && first.code === 2 && /mot de passe requis|verrouillé/.test(first.error)) {
     const password = await resolvePassword(false);
     const second = await rpcTo(host, { ...op, client_id: entry.clientId, password });
-    return unwrap(second) as T;
+    const data = unwrap(second) as T;
+    accepted.set(entry.target, password);
+    return data;
   }
 
   throw new HushError(first.error, first.code);
