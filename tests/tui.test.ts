@@ -752,6 +752,7 @@ describe('demande d’accès dans la TUI', () => {
       expires_at: now + 600_000,
       status: 'pending',
       decided_at: null,
+      digest: 'd',
       token: null,
       matches: 1,
       sensitive: [],
@@ -769,7 +770,7 @@ describe('demande d’accès dans la TUI', () => {
   test('une demande par tag propose un usage par défaut', () => {
     const modal = requestModal({
       id: 'a', kind: 'tag', target: 'ci', reason: '', requester: 'mcp', created_at: now,
-      expires_at: now, status: 'pending', decided_at: null, token: null, matches: 3, sensitive: ['ssh-vps'],
+      expires_at: now, status: 'pending', decided_at: null, digest: 'd', token: null, matches: 3, sensitive: ['ssh-vps'],
     });
     expect(GRANT_USES_CHOICES[modal.usesSel]).toBe(1);
   });
@@ -787,6 +788,7 @@ describe('demande d’accès dans la TUI', () => {
       expires_at: now + 600_000,
       status: 'pending' as const,
       decided_at: null,
+      digest: 'd',
       token: null,
       matches: 20,
       sensitive: Array.from({ length: 20 }, (_, index) => `secret-${index}`),
@@ -1227,6 +1229,7 @@ describe('demande d’accès fraîche', () => {
     expires_at: now + 600_000,
     status: 'pending' as const,
     decided_at: null,
+    digest: 'd',
     token: null,
     matches: 1,
     sensitive: [] as string[],

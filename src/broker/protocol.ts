@@ -30,7 +30,7 @@ export type AdminOp =
   | { op: 'audit.export'; keepDays: number; dest: string }
   | { op: 'audit.prune'; keepDays: number; archive: string; dryRun?: boolean }
   | { op: 'requests'; pendingOnly?: boolean }
-  | { op: 'approve'; id: string; ttlSeconds?: number | null; uses?: number | null; allowSensitive?: boolean }
+  | { op: 'approve'; id: string; digest: string; ttlSeconds?: number | null; uses?: number | null; allowSensitive?: boolean }
   | { op: 'deny'; id: string };
 
 export type Op = AdminOp | DataOp;

@@ -454,11 +454,12 @@ export class TuiClient {
    */
   async approve(
     id: string,
+    digest: string,
     ttlSeconds: number,
     uses: number | null,
     allowSensitive = false,
   ): Promise<AccessRequest> {
-    const op = { op: 'approve' as const, id, ttlSeconds, uses, allowSensitive };
+    const op = { op: 'approve' as const, id, digest, ttlSeconds, uses, allowSensitive };
     return this.remoteEntry ? this.rpc<AccessRequest>(op) : this.local<AccessRequest>(op);
   }
 

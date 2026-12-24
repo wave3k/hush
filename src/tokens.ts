@@ -93,6 +93,8 @@ interface ScopeMeta {
   items: string[];
   /** Absent : jeton antérieur à ce champ, qui gardait l'accès aux secrets sensibles. */
   sensitiveOk?: boolean;
+  /** Quota accordé à la création (null : illimité). Absent : jeton antérieur à ce champ. */
+  uses?: number | null;
 }
 
 /**
@@ -110,9 +112,14 @@ export function withScope(ctx: VaultContext, row: TokenRow): TokenRow {
   // d'un coffre très ancien, migré par backfillTokenAuth avant tout usage). On
   // ne lui fait jamais confiance : un périmètre vide ne couvre rien.
   if (!row.scopeEnc) return { ...row, name: '', tags: [], types: [], items: [] };
-  const meta = JSON.parse(
-    fromUtf8(open(scopeMetaKey(ctx), row.scopeEnc, aad('token-meta', row.id))),
-  ) as ScopeMeta;
+  let meta: ScopeMeta;
+  try {
+    meta = JSON.parse(fromUtf8(open(scopeMetaKey(ctx), row.scopeEnc, aad('token-meta', row.id)))) as ScopeMeta;
+  } catch {
+    // Périmètre abîmé : ce jeton n'a plus aucun droit (son étiquette ne tient
+    // plus, il sera détruit), sans bloquer le reste du coffre.
+    return { ...row, name: '', tags: [], types: [], items: [], sensitiveOk: false };
+  }
   return {
     ...row,
     name: meta.name,
@@ -122,8 +129,17 @@ export function withScope(ctx: VaultContext, row: TokenRow): TokenRow {
     // Un jeton créé avant ce champ garde ce qu'il avait : on ne lui retire rien
     // en silence. Tout jeton neuf porte une valeur explicite.
     sensitiveOk: meta.sensitiveOk ?? true,
+    quota: meta.uses,
   };
 }
+
+/** Sans quota du tout : ni à la création (étiqueté) ni dans le fichier. */
+const unlimited = (row: TokenRow): boolean => row.usesLeft === null && (row.quota ?? null) === null;
+
+/** Le fichier annonce plus d'usages que ce qui a été accordé : modifié hors de Hush. */
+const quotaRaised = (row: TokenRow): boolean =>
+  row.quota !== undefined &&
+  (row.quota === null ? row.usesLeft !== null : row.usesLeft === null || row.usesLeft > row.quota);
 
 export const listTokensFull = (ctx: VaultContext): TokenRow[] =>
   listTokens(ctx.db).map((row) => withScope(ctx, row));
@@ -352,6 +368,7 @@ export function createToken(ctx: VaultContext, options: CreateTokenOptions): Cre
     createdAt: now,
     expiresAt: options.expiresAt ?? now + options.ttlSeconds * 1000,
     usesLeft: options.uses,
+    quota: options.uses,
     lastUsedAt: null,
     revokedAt: null,
     scopeEnc: sealScope(ctx, id, {
@@ -360,6 +377,7 @@ export function createToken(ctx: VaultContext, options: CreateTokenOptions): Cre
       types: options.types,
       items: options.items,
       sensitiveOk: options.sensitiveOk === true,
+      uses: options.uses,
     }),
     authTag: null,
   };
@@ -410,7 +428,11 @@ export function syncTokenKeys(ctx: VaultContext, itemId: string, payload: ItemPa
     const shouldMatch = matchesScope(row, payload);
     const hasKey = getTokenKey(ctx.db, row.id, itemId) !== null;
 
+    // Un jeton à quota ne reçoit rien après sa création : le décompte vit dans
+    // le fichier, écrit sans VMK, donc un jeton épuisé peut y être « rechargé »
+    // sans que rien ne le montre.
     if (shouldMatch && !hasKey) {
+      if (!unlimited(row)) continue;
       const sk = scopeKeyFromVmk(ctx, row);
       const blob = wrapItemKey(sk, row.id, itemId, contentKeyById(ctx, itemId));
       insertTokenKey(ctx.db, row.id, itemId, blob, keyMac(ctx, row.id, itemId, blob));
@@ -769,9 +791,11 @@ const db_deleteKey = (ctx: VaultContext, tokenId: string, itemId: string): void 
  * Le sceau d'intégrité couvre les étiquettes : remettre une ancienne ligne de
  * jeton (« ressusciter ») se voit.
  *
- * Limite qui reste : un agent qui écrit le fichier peut relever son propre
- * quota ou repousser son échéance pour LIRE ce qu'il détient déjà (ses clés
- * emballées). Il n'obtient plus aucune clé nouvelle. Voir THREAT-MODEL.md.
+ * Le quota restant, lui, est décompté sans VMK : il ne peut pas être
+ * authentifié. Un jeton à quota ne reçoit donc aucune clé après sa création.
+ * Limite qui reste : un agent qui écrit le fichier peut remettre son compteur à
+ * une valeur accordée et LIRE ce qu'il détient déjà (ses clés emballées),
+ * jusqu'à l'échéance ou la révocation. Voir THREAT-MODEL.md.
  */
 
 type AuthCtx = Pick<VaultContext, 'vmk' | 'meta'>;
@@ -851,7 +875,7 @@ function enforceTokenAuth(ctx: VaultContext): boolean {
 
   for (const row of listTokens(ctx.db)) {
     const state = tokenAuthState(ctx, row);
-    if (state === 'live' && row.revokedAt === null && isTokenUsable(row)) {
+    if (state === 'live' && row.revokedAt === null && isTokenUsable(row) && !quotaRaised(withScope(ctx, row))) {
       trusted.add(row.id);
       continue;
     }
@@ -931,15 +955,41 @@ export function purgeTokens(ctx: VaultContext): { removed: number; names: string
   });
 }
 
+/**
+ * Jetons créés avant que le quota accordé ne soit authentifié : on le fige à ce
+ * qu'il en reste, pour qu'il ne puisse plus être relevé ni effacé.
+ */
+function backfillQuotas(ctx: VaultContext): boolean {
+  let changed = false;
+  for (const raw of listTokens(ctx.db)) {
+    if (!raw.scopeEnc || !tokenTrusted(ctx, raw)) continue;
+    const row = withScope(ctx, raw);
+    if (row.quota !== undefined) continue;
+    row.scopeEnc = sealScope(ctx, row.id, {
+      name: row.name,
+      tags: row.tags,
+      types: row.types,
+      items: row.items,
+      sensitiveOk: row.sensitiveOk === true,
+      uses: row.usesLeft,
+    });
+    setTokenScope(ctx.db, row.id, row.scopeEnc);
+    setTokenAuth(ctx.db, row.id, liveTag(ctx, row));
+    changed = true;
+  }
+  return changed;
+}
+
 export function maintainKeys(ctx: VaultContext): number {
   return atomic(ctx.db, () => {
     sweepTokensNow(ctx.db);
     sealPlainScopes(ctx);
-    const changed = enforceTokenAuth(ctx);
+    const enforced = enforceTokenAuth(ctx);
+    const frozen = backfillQuotas(ctx);
     backfillTokenViews(ctx);
     const ids = itemsNeedingRotation(ctx.db);
     for (const id of ids) rotateItemKey(ctx, id);
-    if (ids.length > 0 || changed) sealIntegrity(ctx);
+    if (ids.length > 0 || enforced || frozen) sealIntegrity(ctx);
     return ids.length;
   });
 }

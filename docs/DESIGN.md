@@ -264,7 +264,8 @@ file. The date is also checked on every use, so that restoring an earlier backup
 does not resurrect a dead token. Revocation is immediate, for the same reason.
 
 **The tag trap.** A tag-based scope is dynamic: adding `dev` to a secret exposes
-it to every `tag:dev` token. Sensitive types (passwords, API tokens, SSH keys,
+it to every `tag:dev` token without a use quota (a token with `--uses` only holds
+what matched when it was created). Sensitive types (passwords, API tokens, SSH keys,
 seeds, env files, TOTP) are the exception: a tag alone never hands them over.
 Create the token with `--allow-sensitive` to accept them, tag by tag, or name a
 secret with `--item`. The type filter remains the safeguard.

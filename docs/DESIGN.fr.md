@@ -269,7 +269,8 @@ aussi vérifiée à chaque usage, pour qu'une restauration de sauvegarde antéri
 ne ressuscite pas un jeton mort. La révocation est immédiate, pour la même raison.
 
 **Le piège du tag.** Un périmètre par tag est dynamique : ajouter `dev` à un secret
-l'expose à tous les jetons `tag:dev`. Les types sensibles (mots de passe, jetons
+l'expose à tous les jetons `tag:dev` sans quota d'usages (un jeton créé avec
+`--uses` ne détient que ce qui correspondait à sa création). Les types sensibles (mots de passe, jetons
 d'API, clés SSH, seeds, fichiers env, TOTP) font exception : un tag seul ne les
 accorde jamais. Crée le jeton avec `--allow-sensitive` pour les accepter, tag après
 tag, ou nomme un secret avec `--item`. Le filtre par type reste la garde-fou.

@@ -520,6 +520,8 @@ export const REQUEST_ARM_MS = 1500;
  * l'affichage et `o` doit forcer une relecture, pas être accordé à l'aveugle.
  */
 export function sameRequestView(shown: AccessRequest, fresh: AccessRequest): boolean {
+  // Contenu et clé du demandeur : la raison et le nom affichés comptent aussi.
+  if (shown.digest !== fresh.digest) return false;
   if (shown.kind !== fresh.kind || shown.target !== fresh.target) return false;
   if (shown.matches !== fresh.matches) return false;
   if (shown.sensitive.length !== fresh.sensitive.length) return false;

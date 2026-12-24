@@ -9,10 +9,11 @@ import { openDb } from '../src/db.ts';
 import { checkIntegrity } from '../src/integrity.ts';
 import { lendChoices, parseSelection } from '../src/lend.ts';
 import { executeAdminOp } from '../src/ops.ts';
-import { approveRequest, denyRequest, listRequests } from '../src/requests.ts';
+import { denyRequest, listRequests } from '../src/requests.ts';
 import { createToken, listTokensFull, purgeTokens, revokeToken } from '../src/tokens.ts';
 import { addItem, initVault, unlockVault, type VaultContext } from '../src/vault.ts';
 import { removeDir } from './support/rm.ts';
+import { approveAsShown } from './support/approve.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const PASSWORD = 'correct horse battery staple';
@@ -90,7 +91,7 @@ describe('hush get --wait', () => {
     while (Date.now() < deadline) {
       const [request] = listRequests(ctx, { pendingOnly: true });
       if (request) {
-        if (decision === 'approve') approveRequest(ctx, request.id, { allowSensitive: true });
+        if (decision === 'approve') approveAsShown(ctx, request.id, { allowSensitive: true });
         else denyRequest(ctx, request.id);
         return;
       }

@@ -27,6 +27,7 @@ const FAKE_REQUEST: AccessRequest = {
   expires_at: Date.now() + 10 * 60 * 1000,
   status: 'pending',
   decided_at: null,
+  digest: 'd',
   token: null,
 };
 

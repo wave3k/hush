@@ -7,7 +7,7 @@ import { WORDLIST } from './wordlist.ts';
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { resolve as resolvePath } from 'node:path';
-import { countPending, createRequest, describeTarget, pollRequest, pollRequestSealed, REQUEST_TTL_MS, isSensitiveRefusal, type AccessRequest, type RequestKind } from './requests.ts';
+import { countPending, createRequest, describeTarget, pollRequest, pollRequestSealed, REQUEST_TTL_MS, type AccessRequest, type RequestKind } from './requests.ts';
 import { lendChoices, parseSelection } from './lend.ts';
 import { checkEnvName, defaultEnvName, execWithSecret } from './exec.ts';
 import { checkGithubToken } from './githubCheck.ts';
@@ -890,27 +890,47 @@ async function cmdApprove(flags: Record<string, FlagValue>, positional: string[]
     }
   }
 
+  // L'accord porte sur ce qui est affiché ici : son empreinte part avec lui.
+  // Introuvable ou préfixe ambigu : le coffre le dira mieux que nous.
+  const pending = await adminCall<AccessRequest[]>(flags, { op: 'requests', pendingOnly: true });
+  const matching = pending.filter((entry) => entry.id.startsWith(id.trim().toLowerCase()));
+  const shown = matching.length === 1 ? matching[0]! : null;
+
   const op: AdminDataOp = {
     op: 'approve',
-    id,
+    id: shown?.id ?? id,
+    digest: shown?.digest ?? '',
     ttlSeconds,
     ...(uses !== undefined ? { uses } : {}),
     allowSensitive: flags['allow-sensitive'] === true,
   };
-  let request: AccessRequest;
-  try {
-    request = await adminCall<AccessRequest>(flags, op);
-  } catch (error) {
-    // Secrets sensibles : --yes ne suffit pas ; en terminal, on demande de taper « oui ».
-    if (!(error instanceof HushError) || !isSensitiveRefusal(error.message) || !process.stdin.isTTY) throw error;
-    ui.err(ui.warn(error.message.split(' — ')[0]!));
-    const answer = await promptLine(t('Accorder quand même ? Tape « oui » pour confirmer : '));
-    if (answer.trim().toLowerCase() !== t('oui')) {
-      ui.out(ui.dim(t('annulé')));
-      return;
+
+  if (shown) {
+    // Sensibles sans --allow-sensitive : --yes ne suffit pas ; en terminal, on
+    // demande de taper « oui », et sans terminal le coffre refuse.
+    const askSensitive = shown.sensitive.length > 0 && !op.allowSensitive && process.stdin.isTTY === true;
+    if (askSensitive || flags.yes !== true) {
+      ui.err(t('{requester} demande {target}', { requester: ui.bright(safeText(shown.requester)), target: ui.bright(safeText(describeTarget(shown))) }));
+      ui.err(ui.dim(t('  raison déclarée : {reason}', { reason: safeText(shown.reason || '—') })));
+      ui.err(ui.dim(t('  secrets ouverts : {n}', { n: shown.matches ?? 0 })));
     }
-    request = await adminCall<AccessRequest>(flags, { ...op, allowSensitive: true });
+    if (askSensitive) {
+      ui.err(ui.warn(t('  inclut des secrets sensibles — {names}', { names: safeText(shown.sensitive.join(', ')) })));
+      const answer = await promptLine(t('Accorder quand même ? Tape « oui » pour confirmer : '));
+      if (answer.trim().toLowerCase() !== t('oui')) {
+        ui.out(ui.dim(t('annulé')));
+        return;
+      }
+      op.allowSensitive = true;
+    } else if (shown.sensitive.length === 0 || op.allowSensitive) {
+      if (!(await confirm(flags, t('Accorder cet accès ?')))) {
+        ui.out(ui.dim(t('annulé')));
+        return;
+      }
+    }
   }
+
+  const request = await adminCall<AccessRequest>(flags, op);
   if (isJson(flags)) {
     ui.json(request);
     return;
@@ -1640,6 +1660,11 @@ async function cmdTokenCreate(flags: Record<string, FlagValue>): Promise<void> {
     ui.out();
   }
 
+  if (created.uses_left !== null) {
+    ui.out(ui.dim(t('   Jeton à quota : les secrets ajoutés ensuite ne lui seront pas donnés.')));
+    ui.out();
+  }
+
   if (created.sensitive.length > 0) {
     const list = created.sensitive.join(', ');
     const n = created.sensitive.length;
@@ -2019,7 +2044,7 @@ async function cmdLend(flags: Record<string, FlagValue>): Promise<void> {
   let sensitiveOk = false;
   if (sensitive.length > 0) {
     const list = sensitive.map((item) => safeText(item.name)).join(', ');
-    const answer = await promptLine(t('Accorder aussi les secrets sensibles ({list}), et ceux tagués ensuite ? [y/N] ', { list }));
+    const answer = await promptLine(t('Accorder aussi les secrets sensibles ({list}) ? [y/N] ', { list }));
     sensitiveOk = /^(y|o|yes|oui)$/i.test(answer.trim());
   }
 

@@ -232,7 +232,7 @@ import { createInvite, validInviteCode } from '../src/pairing.ts';
 import { generateToken, parseToken } from '../src/tokens.ts';
 import { readMeta, setMeta } from '../src/db.ts';
 import { boundedLines } from '../src/mcp.ts';
-import { createRequest, listRequests, approveRequest } from '../src/requests.ts';
+import { createRequest, listRequests } from '../src/requests.ts';
 import { generateKeyPair } from '../src/sealed.ts';
 import { changeMasterPassword, rotateRecoveryKey, unlockWithRecovery } from '../src/vault.ts';
 import * as ui from '../src/output.ts';
@@ -363,8 +363,8 @@ describe('CLI', () => {
     const { ctx } = await setup();
     const id = createRequest(ctx.db, { kind: 'tag', target: 'ci', reason: '', requester: 'mcp' }, generateKeyPair().publicRaw);
     expect(listRequests(ctx, { pendingOnly: true })[0]!.sensitive).toEqual(['github', 'ssh-ci']);
-    expect(() => approveRequest(ctx, id)).toThrow('--allow-sensitive');
-    expect(approveRequest(ctx, id, { allowSensitive: true }).status).toBe('approved');
+    expect(() => approveAsShown(ctx, id)).toThrow('--allow-sensitive');
+    expect(approveAsShown(ctx, id, { allowSensitive: true }).status).toBe('approved');
   });
 
   test('passwd et recovery-key refusent un coffre altéré ; recover --force passe', async () => {
@@ -418,6 +418,7 @@ import { openFrom, sealTo } from '../src/sealed.ts';
 import { rotateToken } from '../src/tokens.ts';
 import { removeDir } from './support/rm.ts';
 import { expectMode, WINDOWS } from './support/platform.ts';
+import { approveAsShown } from './support/approve.ts';
 
 describe('divers', () => {
   test('la rotation ne prolonge pas ; trop proche de l’échéance, elle est refusée', async () => {
