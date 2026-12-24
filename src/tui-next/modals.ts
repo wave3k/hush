@@ -74,7 +74,7 @@ function drawForm(p: Painter, state: State, form: Form, now: number): void {
   hint(p, at, [
     ['↵', form.focus === form.fields.length - 1 ? t('valider') : t('suivant')],
     ['^s', t('enregistrer')],
-    ['esc', t('annuler')],
+    ...(form.forced ? [] : ([['esc', t('annuler')]] as Array<[string, string]>)),
   ]);
 }
 

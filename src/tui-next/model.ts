@@ -236,7 +236,8 @@ const cycle = <T,>(list: readonly T[], current: T, step: number): T =>
 function formKey(state: State, form: Form, key: Key): Command {
   if (form.busy) return NONE;
   if (key.name === 'escape') {
-    state.modal = null;
+    if (form.forced) state.toast = { text: t('choisis ton mot de passe pour continuer'), tone: 'dim', at: Date.now(), until: Date.now() + 3000 };
+    else state.modal = null;
     return REDRAW;
   }
   const field = form.fields[form.focus]!;
