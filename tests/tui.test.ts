@@ -1722,10 +1722,17 @@ describe('saisie longue et tags existants', () => {
   });
 
   test('un champ en cours de saisie montre la fin et « … » devant', () => {
-    const value = `${'A'.repeat(90)}FINDELAVALEUR`;
-    const text = stripAnsi(renderView(form({ value }, 2), 120, 32));
+    const url = `${'A'.repeat(90)}FINDELAVALEUR`;
+    const text = stripAnsi(renderView(form({ url }, 4), 120, 32));
     expect(text).toContain('…');
     expect(text).toContain('FINDELAVALEUR');
+  });
+
+  test('la valeur reste masquée pendant la saisie, avec son nombre de lignes', () => {
+    const text = stripAnsi(renderView(form({ value: 'PREMIERE\nFINDELAVALEUR' }, 2), 120, 32));
+    expect(text).not.toContain('PREMIERE');
+    expect(text).not.toContain('FINDELAVALEUR');
+    expect(text).toContain('(2 lignes)');
   });
 
   test('un champ au repos montre le début et « … » à la fin', () => {

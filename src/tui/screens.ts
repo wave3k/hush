@@ -1525,7 +1525,8 @@ function drawDetail(cv: Canvas, state: ViewState): void {
   if (state.revealed) {
     cv.put(valueX, y, truncate(item.value, W - x - labelW - 4), style(C.bright, 0, true));
   } else {
-    const dots = '•'.repeat(Math.max(8, Math.min(24, width(item.value))));
+    // Longueur fixe : le masque ne doit rien dire de la valeur.
+    const dots = '•'.repeat(12);
     cv.put(valueX, y, dots, style(C.text));
   }
   y += 1;
@@ -2531,7 +2532,12 @@ function drawForm(cv: Canvas, modal: Extract<Modal, { kind: 'form' }>): void {
     cv.put(labelX, y, padEnd(t(label), 13), style(focused ? C.bright : C.dim, bg));
 
     let display = values[index] ?? '';
-    if (index === 2 && !focused && display) display = '•'.repeat(Math.min(24, width(display)));
+    // La valeur reste masquée, y compris pendant la saisie. Le nombre de lignes
+    // dit qu'un collage (clé SSH, .env) est arrivé en entier.
+    if (index === 2 && display) {
+      const lines = display.split('\n').length;
+      display = '•'.repeat(Math.min(24, width(display))) + (lines > 1 ? ` ${t('({n} lignes)', { n: lines })}` : '');
+    }
     if (index === 1) display = `‹ ${display} ›`;
     if (!display) display = index === 1 ? '‹ password ›' : '—';
 

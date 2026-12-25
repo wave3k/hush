@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClipboardGuard } from '../src/clipboard.ts';
 import { TERMINAL_RESTORE, TuiApp } from '../src/tui/app.ts';
+import { pasteSplitter, PASTE_OFF } from '../src/tui/keys.ts';
+import { renderLayout } from '../src/tui/screens.ts';
 import { emptyFields, emptyTokenDraft, type Hit, type ViewState } from '../src/tui/state.ts';
 import { getLocale, setLocale } from '../src/i18n.ts';
 import { loadConfig, upsertContext } from '../src/config.ts';
@@ -36,6 +38,7 @@ interface Internals {
   state: ViewState;
   zones: Array<{ hit: Hit; x: number; y: number; w: number; h: number }>;
   handleKey(key: string): void;
+  handlePaste(text: string): void;
   lockNow(): void;
   handleMouse(mouse: {
     button: number;
@@ -469,5 +472,62 @@ describe('TuiApp : coffre provisoire (installé par un agent)', () => {
     withSize(120, 30, () => inner.handleKey('enter'));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(inner.state.modal).toMatchObject({ kind: 'recovery', words });
+  });
+});
+
+describe('TuiApp : collage', () => {
+  const KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\r\nb3BlbnNzaC1rZXk\r\n-----END OPENSSH PRIVATE KEY-----\r\n';
+
+  const open = (focus: number) => {
+    const inner = internals(new TuiApp(tempHome()));
+    inner.state.screen = 'main';
+    inner.state.unlocked = true;
+    const fields = emptyFields();
+    inner.state.modal = { kind: 'form', mode: 'add', fields, focus };
+    return { inner, fields };
+  };
+
+  test('une clé collée reste entière dans la valeur, sans avancer de champ', () => {
+    const { inner, fields } = open(2);
+    withSize(120, 30, () => inner.handlePaste(KEY));
+    expect(fields.value.split('\n')).toHaveLength(3);
+    expect(fields.value).not.toContain('\r');
+    expect([fields.username, fields.url, fields.tags, fields.notes]).toEqual(['', '', '', '']);
+    expect((inner.state.modal as { focus: number }).focus).toBe(2);
+  });
+
+  test('ailleurs qu’à la valeur, les sauts de ligne deviennent des espaces', () => {
+    const { inner, fields } = open(0);
+    withSize(120, 30, () => inner.handlePaste('deux\nlignes\n'));
+    expect(fields.name).toBe('deux lignes');
+    expect((inner.state.modal as { focus: number }).focus).toBe(0);
+  });
+
+  test('hors d’un champ, un collage ne déclenche aucun raccourci', () => {
+    const inner = internals(new TuiApp(tempHome()));
+    inner.state.screen = 'main';
+    inner.state.unlocked = true;
+    withSize(120, 30, () => inner.handlePaste('nq\n'));
+    expect(inner.state.modal).toBeNull();
+    expect(inner.state.quit).toBeFalsy();
+  });
+
+  test('les balises sont reconnues même coupées entre deux paquets', () => {
+    const split = pasteSplitter();
+    const parts = ['a\x1b[200', '~une\ndeux\x1b[2', '01~b'].flatMap(split);
+    expect(parts).toEqual([
+      { kind: 'keys', text: 'a' },
+      { kind: 'paste', text: 'une\ndeux' },
+      { kind: 'keys', text: 'b' },
+    ]);
+    expect(TERMINAL_RESTORE).toContain(PASTE_OFF);
+  });
+
+  test('la valeur saisie reste masquée', () => {
+    const { inner } = open(2);
+    withSize(120, 30, () => inner.handlePaste('motdepasse-visible'));
+    const text = renderLayout(inner.state, 120, 30).text;
+    expect(text).not.toContain('motdepasse-visible');
+    expect(text).toContain('••••');
   });
 });

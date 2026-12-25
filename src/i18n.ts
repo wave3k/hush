@@ -662,6 +662,7 @@ export const EN: Record<string, string> = {
   "ce coffre provisoire contient déjà des secrets, écrits en contournant Hush : crée un coffre neuf (hush init)": "this provisional vault already holds secrets, written around Hush: create a new vault (hush init)",
   "coffre provisoire repris, clé maîtresse renouvelée · journal d’installation altéré": "provisional vault taken over, master key replaced · installation log was tampered with",
   "coffre provisoire repris, clé maîtresse renouvelée": "provisional vault taken over, master key replaced",
+  "({n} lignes)": "({n} lines)",
   "Accorder cet accès ?": "Grant this access?",
   "   Jeton à quota : les secrets ajoutés ensuite ne lui seront pas donnés.": "   Token with a use quota: secrets added later will not be given to it.",
   "Accorder aussi les secrets sensibles ({list}) ? [y/N] ": "Also grant the sensitive secrets ({list})? [y/N] ",
