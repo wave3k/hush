@@ -68,7 +68,8 @@ import {
   type AuditExport,
   type AuditFilter,
 } from './audit.ts';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { verifyIntegrity } from './integrity.ts';
 
 export interface ItemSummary {
@@ -164,6 +165,14 @@ export async function executeOp(ctx: VaultContext, op: DataOp, actor?: AuditActo
   }
 }
 
+/** L'archive de rétention est en clair : fichier neuf (ou --force), en 0600. */
+function writeArchive(dest: string, archive: AuditExport, force: boolean): void {
+  if (!force && existsSync(dest)) throw new HushError(t('{file} existe déjà — --force pour l’écraser', { file: dest }));
+  writeFileSync(dest, `${JSON.stringify(archive, null, 2)}\n`, { mode: 0o600, flag: force ? 'w' : 'wx' });
+  // Un fichier écrasé garde ses anciens droits : on les resserre.
+  chmodSync(dest, 0o600);
+}
+
 // ---------------------------------------------------------------- administration
 
 /** Opérations d'administration qui exigent la VMK. Partagées par le démon, le CLI et le RPC. */
@@ -179,7 +188,7 @@ export type AdminDataOp =
   | { op: 'audit'; filter?: AuditFilter }
   | { op: 'backup'; dest: string }
   | { op: 'audit.retention'; keepDays: number }
-  | { op: 'audit.export'; keepDays: number; dest: string }
+  | { op: 'audit.export'; keepDays: number; dest: string; force?: boolean }
   | { op: 'audit.prune'; keepDays: number; archive: string; dryRun?: boolean }
   | { op: 'requests'; pendingOnly?: boolean }
   | { op: 'approve'; id: string; digest: string; ttlSeconds?: number | null; uses?: number | null; allowSensitive?: boolean }
@@ -294,7 +303,7 @@ function runAdmin(ctx: VaultContext, op: AdminDataOp, actor?: AuditActor): unkno
         base: plan.base,
         rows,
       };
-      writeFileSync(op.dest, `${JSON.stringify(archive, null, 2)}\n`, { mode: 0o600 });
+      writeArchive(op.dest, archive, op.force === true);
       // Relire ce qu'on vient d'écrire : une archive illisible ne vaut rien.
       const reread = JSON.parse(readFileSync(op.dest, 'utf8')) as AuditExport;
       if (reread.entries !== rows.length || reread.base?.seq !== plan.base.seq) {
@@ -313,7 +322,9 @@ function runAdmin(ctx: VaultContext, op: AdminDataOp, actor?: AuditActor): unkno
       if (archive.base?.seq !== plan.base.seq || archive.base?.hash !== plan.base.hash) {
         throw new HushError(t('l’archive ne correspond pas à ce qui serait purgé — refais « hush audit export »'));
       }
-      if (archive.entries !== plan.remove.length) {
+      // Ligne à ligne : le nombre annoncé ne prouve pas que l'archive les contient.
+      const expected = JSON.parse(JSON.stringify(decryptRows(ctx, plan.remove))) as unknown;
+      if (archive.entries !== plan.remove.length || !isDeepStrictEqual(archive.rows, expected)) {
         throw new HushError(t('l’archive ne couvre pas exactement les entrées à purger — refais « hush audit export »'));
       }
       // `dryRun` valide tout sans rien supprimer : la CLI s'en sert pour

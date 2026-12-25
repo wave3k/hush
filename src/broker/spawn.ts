@@ -25,8 +25,10 @@ function brokerCommand(): { cmd: string; args: string[] } {
  */
 export function brokerEnv(base: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base, HUSH_HOME: home };
-  delete env.HUSH_PASSWORD;
-  delete env.COLDVAULT_PASSWORD;
+  for (const prefix of ['HUSH', 'COLDVAULT']) {
+    delete env[`${prefix}_PASSWORD`];
+    delete env[`${prefix}_NEW_PASSWORD`];
+  }
   return env;
 }
 

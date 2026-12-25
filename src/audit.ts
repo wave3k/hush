@@ -313,9 +313,17 @@ export function planRetention(ctx: AuditKeyCtx, keepDays: number, now = Date.now
   const total = rows.length;
   if (total === 0) return { remove: [], base: null, keep: 0, skip: t('journal vide') };
 
+  // Purger repose l'ancre : sur un journal altéré, cela effacerait la preuve.
+  if (readAudit(ctx, { limit: 1 }).state === 'altéré') {
+    return { remove: [], base: null, keep: total, skip: t('journal altéré : rien n’est purgé (voir « hush doctor »)') };
+  }
+
   const cutoff = now - keepDays * 86_400_000;
-  // Ne jamais purger la dernière entrée : le journal doit garder une tête.
-  const removable = rows.filter((row, index) => row.ts < cutoff && index < total - 1);
+  // Le début continu du journal, jusqu'à la première entrée à garder : une date
+  // ne fait pas l'ordre (horloge qui recule, entrée antidatée par un agent).
+  // Et jamais la dernière : le journal doit garder une tête.
+  const firstKept = rows.findIndex((row) => row.ts >= cutoff);
+  const removable = rows.slice(0, firstKept === -1 ? total - 1 : firstKept);
   if (removable.length === 0) return { remove: [], base: null, keep: total, skip: t('rien à purger') };
 
   const lastGone = removable[removable.length - 1]!;

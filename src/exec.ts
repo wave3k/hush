@@ -34,7 +34,7 @@ export function checkEnvName(name: string): string {
 export function childEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(parent)) {
-    if (value !== undefined && !/^(HUSH|COLDVAULT)_(TOKEN|PASSWORD|SESSION)$/.test(key)) env[key] = value;
+    if (value !== undefined && !/^(HUSH|COLDVAULT)_(TOKEN|PASSWORD|NEW_PASSWORD|SESSION)$/.test(key)) env[key] = value;
   }
   return env;
 }

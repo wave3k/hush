@@ -57,7 +57,7 @@ import {
   type VaultContext,
 } from './vault.ts';
 import { AuthError, HushError } from './errors.ts';
-import { sealIntegrity, verifyIntegrity } from './integrity.ts';
+import { checkIntegrity, sealIntegrity, verifyIntegrity } from './integrity.ts';
 import type { ItemFull, ItemSummary } from './ops.ts';
 
 export const TOKEN_PREFIX = 'hush_';
@@ -718,9 +718,10 @@ export { revokeToken } from './db.ts';
 /** Révocation avec la VMK en main : les clés vues par le jeton changent tout de suite. */
 export function revokeAndRotate(ctx: VaultContext, id: string): boolean {
   return atomic(ctx.db, () => {
-    verifyIntegrity(ctx);
+    // Retirer un accès marche même sur un coffre modifié hors de Hush : les clés
+    // du jeton sont détruites, les rotations attendent qu'il soit rétabli.
     const revoked = revokeTokenRow(ctx.db, id);
-    maintainKeys(ctx);
+    if (checkIntegrity(ctx) === 'ok') maintainKeys(ctx);
     return revoked;
   });
 }

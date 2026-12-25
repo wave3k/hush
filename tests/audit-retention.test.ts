@@ -336,3 +336,58 @@ describe('docteur', () => {
     expect(report.integrity).toBe('ok');
   });
 });
+
+describe('une purge n’efface pas de preuve', () => {
+  const run = (ctx: VaultContext, op: Parameters<typeof executeAdminOp>[1]) => executeAdminOp(ctx, op, LOCAL);
+
+  test('journal altéré : ni export ni purge, et il reste altéré', async () => {
+    const { home, ctx } = await setup();
+    seed(ctx, 5, 2);
+    ctx.db.query('DELETE FROM audit WHERE seq = 3').run();
+
+    const file = join(home, 'export.json');
+    expect(await run(ctx, { op: 'audit.export', keepDays: 365, dest: file })).toMatchObject({ exported: 0 });
+    expect(existsSync(file)).toBe(false);
+    expect(planRetention(ctx, 365).remove).toHaveLength(0);
+    expect(readAudit(ctx).state).toBe('altéré');
+  });
+
+  test('une archive vidée de ses lignes ne permet pas de purger', async () => {
+    const { home, ctx } = await setup();
+    seed(ctx, 4, 2);
+    const file = join(home, 'export.json');
+    await run(ctx, { op: 'audit.export', keepDays: 365, dest: file });
+    const archive = JSON.parse(readFileSync(file, 'utf8')) as AuditExport;
+    writeFileSync(file, JSON.stringify({ ...archive, rows: [] }));
+
+    await expect(run(ctx, { op: 'audit.prune', keepDays: 365, archive: file })).rejects.toThrow('archive');
+    expect(readAudit(ctx, { action: 'vieux' }).entries).toHaveLength(4);
+
+    writeFileSync(file, JSON.stringify(archive));
+    expect(await run(ctx, { op: 'audit.prune', keepDays: 365, archive: file })).toMatchObject({ purged: 4 });
+    expect(readAudit(ctx).state).toBe('ok');
+  });
+
+  test('une entrée antidatée n’emporte pas celles qui la précèdent', async () => {
+    const { ctx } = await setup();
+    seed(ctx, 2, 3);
+    appendAudit(ctx.db, { actor: LOCAL, action: 'antidatée', outcome: 'ok' }, ctx, 1000);
+    appendAudit(ctx.db, { actor: LOCAL, action: 'recent', outcome: 'ok' }, ctx);
+
+    const plan = planRetention(ctx, 365);
+    expect(plan.remove.map((row) => row.seq)).toEqual([1, 2]);
+    expect(plan.base?.seq).toBe(2);
+  });
+
+  test('l’export n’écrase pas un fichier sans --force, et resserre ses droits', async () => {
+    const { home, ctx } = await setup();
+    seed(ctx, 3, 1);
+    const file = join(home, 'deja.json');
+    writeFileSync(file, 'ancien', { mode: 0o644 });
+
+    await expect(run(ctx, { op: 'audit.export', keepDays: 365, dest: file })).rejects.toThrow('existe déjà');
+    expect(readFileSync(file, 'utf8')).toBe('ancien');
+    await run(ctx, { op: 'audit.export', keepDays: 365, dest: file, force: true });
+    expectMode(file, 0o600);
+  });
+});
