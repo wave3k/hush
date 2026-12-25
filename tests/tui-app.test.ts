@@ -633,6 +633,31 @@ describe('TuiApp : collage', () => {
     }
   });
 
+  test('quel que soit le découpage en trois paquets ou octet par octet, le collage reste un collage', () => {
+    const stream = 'a\x1b[200~une\ndeux\x1b[201~b';
+    const slicings: string[][] = [[...stream]];
+    for (let first = 1; first < stream.length; first += 1) {
+      for (let second = first + 1; second < stream.length; second += 1) {
+        slicings.push([stream.slice(0, first), stream.slice(first, second), stream.slice(second)]);
+      }
+    }
+    for (const parts of slicings) {
+      const chunks = parts.flatMap(pasteSplitter());
+      const pasted = chunks.filter((part) => part.kind === 'paste').map((part) => part.text);
+      const typed = chunks.filter((part) => part.kind === 'keys').map((part) => part.text).join('');
+      expect([parts, pasted]).toEqual([parts, ['une\ndeux']]);
+      // L'ESC déjà parti comme « Échap » est le seul reste possible de la balise.
+      expect([parts, typed === 'ab' || typed === 'a\x1bb']).toEqual([parts, true]);
+    }
+  });
+
+  test('après Échap, un « [ » tapé reste un « [ »', () => {
+    const split = pasteSplitter();
+    expect(split('\x1b')).toEqual([{ kind: 'keys', text: '\x1b' }]);
+    expect(split('[')).toEqual([]);
+    expect(split('a')).toEqual([{ kind: 'keys', text: '[a' }]);
+  });
+
   test('un collage trop long est jeté jusqu’à sa balise de fin', () => {
     const split = pasteSplitter();
     const huge = 'x'.repeat(4 * 1024 * 1024 + 1);
