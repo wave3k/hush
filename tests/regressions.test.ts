@@ -116,8 +116,9 @@ describe('rotation de jeton', () => {
     const { session } = await call<{ session: string }>(home, { op: 'unlock', password: PASSWORD });
     await call(home, { session, op: 'add', options: { name: 'k', type: 'api_token', value: 'v', tags: ['dev'] } });
 
-    // Passe par le démon (le chemin où la rotation était cassée), sans mot de passe.
-    const viaDaemon = { HUSH_SESSION: session, HUSH_PASSWORD: '' };
+    // Passe par le démon (le chemin où la rotation était cassée). Fabriquer un
+    // jeton depuis une session de shell redemande le mot de passe.
+    const viaDaemon = { HUSH_SESSION: session, HUSH_PASSWORD: PASSWORD };
     const created = run(['token', 'create', '--for', 'a', '--tag', 'dev', '--allow-sensitive', '--ttl', '1h', '--json', '--home', home], viaDaemon);
     expect(created.code).toBe(0);
     const old = JSON.parse(created.out);

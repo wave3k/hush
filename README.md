@@ -144,6 +144,11 @@ eval "$(hush unlock)"     # an in-memory session for this shell, like ssh-agent
 eval "$(hush lock)"
 ```
 
+**Do not start an agent from an unlocked shell.** The session lives in the
+`HUSH_SESSION` environment variable, which every program started from that shell
+inherits: the agent could read every secret, without a password. Creating or
+rotating a token and approving a request still ask for the master password there.
+
 Write the recovery key down and keep it **off** the machine that holds the vault.
 For a throwaway vault while you try things, set `HUSH_HOME=/tmp/hush-test`.
 
@@ -187,8 +192,14 @@ claude mcp add hush -- hush mcp
 ```
 
 The server offers `hush_exec` first, which runs a command with the secret and
-never hands the value back to the agent, and `hush_get_secret` for the cases where
-the agent has to read it.
+does not hand the value back to the agent, and `hush_get_secret` for the cases
+where the agent has to read it.
+
+**Approving `hush_exec` amounts to giving the agent the secret.** The value is
+masked in the output on a best-effort basis: a command that transforms it gets it
+through. The approval request shows the command the agent announced; read it, but
+it is not enforced, since the access granted is a token for the secret, not for
+that command. Grant only what you would let the agent read.
 
 With a vault on a server as your default (`hush use vps`), `hush mcp` still runs
 on your PC and reads that vault over SSH. The agent's access requests land on the
@@ -229,8 +240,10 @@ seal); the audit log (encrypted, chained, anchored).
 **Not protected:** a compromised host while a session is unlocked; **an agent
 running under your own account can write the vault file** (it still gets no
 secret outside its scope, but run it under another account for a real boundary);
-what an agent was granted, for as long as it was granted; a weak master password;
-the clipboard, shell logs and screenshots.
+what an agent was granted, for as long as it was granted; an agent started from an
+unlocked shell; an agent of your account that replaces the `hush` program or
+shadows it to capture your password; a weak master password; the clipboard, shell
+logs and screenshots.
 
 The full list, with what each limit means in practice, is in
 [THREAT-MODEL.md](THREAT-MODEL.md). To report a vulnerability, follow

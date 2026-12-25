@@ -11,7 +11,7 @@ export type AdminOp =
   | { op: 'ping' }
   | { op: 'status' }
   | { op: 'fingerprint' }
-  | { op: 'unlock'; password: string }
+  | { op: 'unlock'; password: string; grant?: boolean }
   | { op: 'lock' }
   | { op: 'shutdown' }
   | { op: 'auto-lock'; seconds: number }
@@ -39,7 +39,15 @@ export type Op = AdminOp | DataOp;
  * Requête envoyée au démon : l'opération, plus le jeton de session pour tout ce
  * qui touche aux secrets. Sans jeton valide, le démon refuse (default deny).
  */
-export type Request = Op & { session?: string };
+export type Request = Op & { session?: string; password?: string };
+
+/**
+ * Ce qui fabrique un accès. Une session s'hérite par l'environnement : un agent
+ * lancé depuis un shell déverrouillé la détient. Elle ne suffit donc pas ici ;
+ * seule une session ouverte avec `grant` (la TUI, qui ne l'exporte jamais) en est
+ * dispensée de redonner le mot de passe.
+ */
+export const GRANT_OPS = new Set(['approve', 'token.create', 'token.rotate']);
 
 /** Opérations que le démon sert sans jeton de session. */
 export const SESSIONLESS_OPS = new Set(['ping', 'status', 'fingerprint', 'unlock', 'lock', 'shutdown']);

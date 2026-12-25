@@ -9,6 +9,31 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+### Changed
+
+- **From an unlocked shell, `hush approve`, `hush token create`, `hush token
+  rotate` and `hush lend` ask for the master password again** (or take it from
+  `HUSH_PASSWORD`). A program started from that shell inherits `HUSH_SESSION`
+  and could approve its own requests. Scripts that create tokens with only a
+  session need `HUSH_PASSWORD`. Run `hush lock` after upgrading, so that the new
+  session daemon takes over (#51).
+- The terminal interface no longer opens with the session inherited from the
+  shell: it asks for the master password (#51).
+
+### Added
+
+- Access requests show what the agent announced: the `hush_exec` command, or that
+  it will read the value. It is shown as unverified, and it is covered by the
+  approval (#52).
+- `hush unlock` says not to start an agent from that shell, and `hush mcp` warns
+  when `HUSH_SESSION` is in its environment (#51).
+
+### Documentation
+
+- Threat model and README: what an agent inherits from an unlocked shell, what
+  approving `hush_exec` really gives, and that a same-account process can replace
+  the `hush` program (#51, #52, #53).
+
 ## [0.2.4] — 2026-12-25
 
 A security release. Update every machine that uses the vault, the server and the

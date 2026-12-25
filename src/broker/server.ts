@@ -24,6 +24,7 @@ import {
   type Reply,
   type Request,
   type StatusPayload,
+  GRANT_OPS,
 } from './protocol.ts';
 
 /**
@@ -68,12 +69,13 @@ export async function startBroker(home: string): Promise<void> {
    * le mot de passe ; tout autre processus du même compte (un agent, par
    * exemple) n'en a pas et se voit refuser l'accès, même coffre déverrouillé.
    */
-  const sessions = new Set<string>();
+  /** Valeur : la session peut fabriquer des accès sans redonner le mot de passe. */
+  const sessions = new Map<string, boolean>();
   const hashSession = (token: string): string => createHash('sha256').update(token).digest('hex');
 
-  const issueSession = (): string => {
+  const issueSession = (grant: boolean): string => {
     const token = `${SESSION_PREFIX}${randomBytes(32).toString('base64url')}`;
-    sessions.add(hashSession(token));
+    sessions.set(hashSession(token), grant);
     return token;
   };
 
@@ -83,7 +85,7 @@ export async function startBroker(home: string): Promise<void> {
   const sessionValid = (token: string | undefined): boolean => {
     if (!token || !ctx) return false;
     const candidate = Buffer.from(hashSession(token), 'hex');
-    for (const known of sessions) {
+    for (const known of sessions.keys()) {
       if (timingSafeEqual(candidate, Buffer.from(known, 'hex'))) return true;
     }
     return false;
@@ -133,7 +135,45 @@ export async function startBroker(home: string): Promise<void> {
   let unlockQueue: Promise<void> = Promise.resolve();
   let waitingUnlocks = 0;
 
-  async function unlockOnce(password: string): Promise<Reply> {
+  /**
+   * Un mot de passe à la fois : deux unlock simultanés ouvraient deux VMK, et la
+   * première n'était jamais effacée. File bornée : chaque essai coûte ~64 Mio et
+   * ~0,3 s d'Argon2id. La limitation des tentatives vit dans unlockVault
+   * (persistée par coffre) et survit au redémarrage.
+   */
+  async function inPasswordQueue<T>(task: () => Promise<T>): Promise<T> {
+    if (waitingUnlocks >= MAX_WAITING_UNLOCKS) {
+      throw new HushError(t('trop de déverrouillages en attente — réessaie dans un instant'));
+    }
+    waitingUnlocks += 1;
+    const previous = unlockQueue;
+    let release!: () => void;
+    unlockQueue = new Promise<void>((resolve) => (release = resolve));
+    await previous;
+    try {
+      return await task();
+    } finally {
+      waitingUnlocks -= 1;
+      release();
+    }
+  }
+
+  /** Session héritable : fabriquer un accès redemande le mot de passe maître. */
+  async function proveOwner(session: string, password: string | undefined, action: string): Promise<void> {
+    const actor = sessionActor(session);
+    if (!password) {
+      auditQuietly(ctx!.db, { actor, action, outcome: 'denied', detail: t('mot de passe maître non fourni') }, ctx!);
+      throw new AuthError(t('depuis une session de shell, cette action demande le mot de passe maître'));
+    }
+    await inPasswordQueue(async () => {
+      const check = await unlockVault(touch().db, dbPath, password, actor);
+      check.vmk.fill(0);
+    });
+    // Verrouillé pendant la vérification : la session ne vaut plus rien.
+    if (!sessionValid(session)) throw new AuthError(t('session expirée ou invalide — relance `eval "$(hush unlock)"`'));
+  }
+
+  async function unlockOnce(password: string, grant: boolean): Promise<Reply> {
     // Déjà déverrouillé : le mot de passe est quand même vérifié, sinon
     // n'importe qui obtiendrait une session en appelant « unlock ».
     if (ctx) {
@@ -162,14 +202,15 @@ export async function startBroker(home: string): Promise<void> {
       }
     }
     lastActivity = Date.now();
-    const token = issueSession();
+    const token = issueSession(grant);
     appendAudit(ctx.db, { actor: sessionActor(token), action: 'unlock', outcome: 'ok', detail: t('session ouverte') }, ctx);
     return { ok: true, data: { ...status(token), session: token } };
   }
 
   async function handle(request: Request): Promise<Reply> {
     try {
-      const { session, ...rest } = request;
+      // Le mot de passe ne suit pas l'opération : jamais transmis ni journalisé.
+      const { session, password, ...rest } = request;
       const op = rest as Op;
       // Clé maîtresse renouvelée par un autre processus : celle-ci ne vaut plus rien.
       if (ctx && vaultKeyId(ctx.db) !== keyId) wipe(t('clé maîtresse renouvelée'));
@@ -214,28 +255,8 @@ export async function startBroker(home: string): Promise<void> {
           }
         }
 
-        case 'unlock': {
-          // File bornée : chaque essai coûte ~64 Mio et ~0,3 s d'Argon2id.
-          if (waitingUnlocks >= MAX_WAITING_UNLOCKS) {
-            throw new HushError(t('trop de déverrouillages en attente — réessaie dans un instant'));
-          }
-          waitingUnlocks += 1;
-          // Un déverrouillage à la fois : deux unlock simultanés ouvraient deux
-          // VMK, et la première n'était jamais effacée.
-          const previous = unlockQueue;
-          let release!: () => void;
-          unlockQueue = new Promise<void>((resolve) => (release = resolve));
-          await previous;
-          try {
-            // La limitation des tentatives vit dans unlockVault (persistée par
-            // coffre) : elle couvre le démon, la CLI hors session et la TUI,
-            // et survit au redémarrage.
-            return await unlockOnce(op.password);
-          } finally {
-            waitingUnlocks -= 1;
-            release();
-          }
-        }
+        case 'unlock':
+          return await inPasswordQueue(() => unlockOnce(password ?? '', op.grant === true));
 
         case 'lock':
           wipe(t('verrouillage demandé'));
@@ -273,6 +294,7 @@ export async function startBroker(home: string): Promise<void> {
 
         default: {
           const actor = sessionActor(session!);
+          if (GRANT_OPS.has(op.op) && !sessions.get(hashSession(session!))) await proveOwner(session!, password, op.op);
           // Les TUI relisent les demandes toutes seules, et n'importe quel agent
           // peut en déposer : cette lecture ne repousse pas l'auto-lock.
           if (isAdminDataOp(op)) {

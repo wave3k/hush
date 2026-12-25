@@ -114,6 +114,21 @@ describe('rendu OpenTUI', () => {
     });
   }
 
+  for (const [cols, rows] of [
+    [80, 24],
+    [56, 15],
+  ] as const) {
+    test(`la commande annoncée tient en ${cols} × ${rows} et laisse accorder`, async () => {
+      const state = unlocked();
+      const view = open();
+      view.request = { ...FAKE_REQUEST, tool: 'hush_exec', command: `curl https://exemple.test/${'a'.repeat(900)}` };
+      state.request = { view, decision: null, decidedAt: null };
+      expect(sheet(view, cols, rows).warningFits).toBe(true);
+      const frame = await render(state, cols, rows);
+      for (const part of ['Annonce', 'curl', 'non vérifiée', '⚠', 'accorder', '└']) expect(frame).toContain(part);
+    });
+  }
+
   test('liste : logo, onglets, dossiers et secrets', async () => {
     const frame = await render(unlocked(), 120, 30);
     for (const part of ['▐hush▌', 'Secrets', 'Journal', '#prod', 'github', 'openai', 'aws', 'chercher']) expect(frame).toContain(part);

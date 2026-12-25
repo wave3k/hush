@@ -1349,6 +1349,18 @@ export const EN: Record<string, string> = {
   "révéler, copier, historique": "reveal, copy, history",
   "vu {quand}": "seen {quand}",
   "←→ changer · ↵ ouvrir": "←→ change · ↵ open",
+  "mot de passe maître non fourni": "master password not provided",
+  "depuis une session de shell, cette action demande le mot de passe maître": "from a shell session, this action asks for the master password",
+  "depuis une session de shell, cette action demande le mot de passe maître : lance-la dans un terminal, ou définis HUSH_PASSWORD": "from a shell session, this action asks for the master password: run it in a terminal, or set HUSH_PASSWORD",
+  "Ne lance pas d’agent depuis ce shell : il hériterait de la session et lirait tous les secrets.": "Do not start an agent from this shell: it would inherit the session and read every secret.",
+  "HUSH_SESSION est dans l’environnement de ce serveur MCP : l’agent qui l’a lancé en hérite probablement et peut lire tout le coffre. Lance « hush lock », puis démarre l’agent depuis un shell non déverrouillé.": "HUSH_SESSION is in the environment of this MCP server: the agent that started it probably inherited it and can read the whole vault. Run \"hush lock\", then start the agent from a shell that was not unlocked.",
+  "annonce de l’agent : {claim}": "the agent says it will: {claim}",
+  "(non vérifiée : l’accès accordé ne se limite pas à cet usage)": "(unverified: the granted access is not limited to this use)",
+  "lire la valeur elle-même": "read the value itself",
+  "… (+{n} caractères non affichés)": "… (+{n} characters not shown)",
+  "lancer": "run",
+  "Annonce": "Claims",
+  "non vérifiée : l’accès ne s’y limite pas": "unverified: access is not limited to it",
 };
 
 /**
