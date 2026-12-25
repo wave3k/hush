@@ -59,10 +59,11 @@ export interface AccessRequest extends RequestBody {
   /** Secrets sensibles (clé SSH, seed, codes de secours) dans ce périmètre. */
   sensitive: string[];
   /**
-   * Empreinte de ce qui a été lu : contenu de la demande et clé du demandeur.
-   * « approve » l'exige. La table est hors du sceau et le contenu est chiffré
-   * vers une clé publique : entre la lecture et l'accord, les deux sont
-   * remplaçables par qui écrit le fichier.
+   * Empreinte de ce qui a été lu : contenu de la demande, clé du demandeur et
+   * secrets que l'accord ouvrirait. « approve » l'exige. La table est hors du
+   * sceau et le contenu est chiffré vers une clé publique : entre la lecture et
+   * l'accord, les deux sont remplaçables par qui écrit le fichier, et un secret
+   * peut rejoindre le tag demandé.
    */
   digest: string;
 }
@@ -79,8 +80,8 @@ interface RequestRow {
   grant_enc: Uint8Array | null;
 }
 
-function requestDigest(id: string, body: RequestBody, pubkey: Uint8Array): string {
-  const parts = [id, body.kind, body.target, body.reason, body.requester, Buffer.from(pubkey).toString('base64')];
+function requestDigest(id: string, body: RequestBody, pubkey: Uint8Array, covered: string[]): string {
+  const parts = [id, body.kind, body.target, body.reason, body.requester, Buffer.from(pubkey).toString('base64'), ...covered];
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
@@ -203,6 +204,7 @@ function readRow(ctx: VaultContext, row: RequestRow, key: KeyObject): AccessRequ
   // Ce que l'humain accorderait : nombre de secrets et lesquels sont sensibles.
   let matches: number | null = null;
   let sensitive: string[] = [];
+  let covered: string[] = [];
   if (row.status === 'pending') {
     const scope = {
       tags: body.kind === 'tag' ? [body.target] : [],
@@ -213,6 +215,7 @@ function readRow(ctx: VaultContext, row: RequestRow, key: KeyObject): AccessRequ
     };
     const hits = listItems(ctx).filter((item) => matchesScope(scope, item.payload));
     matches = hits.length;
+    covered = hits.map((item) => item.id).sort();
     sensitive = hits
       .filter((item) => SENSITIVE_TYPES.has(item.payload.type))
       .map((item) => item.payload.name)
@@ -223,7 +226,7 @@ function readRow(ctx: VaultContext, row: RequestRow, key: KeyObject): AccessRequ
     ...body,
     matches,
     sensitive,
-    digest: requestDigest(row.id, body, new Uint8Array(row.pubkey)),
+    digest: requestDigest(row.id, body, new Uint8Array(row.pubkey), covered),
     id: row.id,
     created_at: row.created_at,
     expires_at: row.expires_at,

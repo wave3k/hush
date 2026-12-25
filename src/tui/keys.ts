@@ -252,7 +252,7 @@ export const PASTE_ON = '\x1b[?2004h';
 export const PASTE_OFF = '\x1b[?2004l';
 const PASTE_START = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
-/** Au-delà, la balise de fin ne viendra plus : ne pas avaler le clavier à jamais. */
+/** Au-delà, le collage est jeté : on attend sa balise de fin sans rien garder. */
 const PASTE_LIMIT = 4 * 1024 * 1024;
 
 export type InputChunk = { kind: 'keys' | 'paste'; text: string };
@@ -261,22 +261,42 @@ export type InputChunk = { kind: 'keys' | 'paste'; text: string };
 export function pasteSplitter(): (chunk: Buffer | string) => InputChunk[] {
   const decoder = new StringDecoder('utf8');
   let pasted: string | null = null;
+  let oversized = false;
   let held = '';
+  let sentEsc = false;
 
   return (chunk) => {
     const out: InputChunk[] = [];
-    let text = held + (typeof chunk === 'string' ? chunk : decoder.write(chunk));
+    const piece = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+    // Ctrl-C seul rend toujours la main, même si la balise de fin n'est jamais venue.
+    if (piece === '\x03') {
+      pasted = null;
+      oversized = false;
+      held = '';
+      sentEsc = false;
+      return [{ kind: 'keys', text: piece }];
+    }
+
+    let text = held + piece;
     held = '';
+    // Coupure juste après l'ESC de la balise : lui est déjà parti comme touche
+    // « Échap », mais la suite reste un collage.
+    const rest = PASTE_START.slice(1);
+    if (sentEsc && text.length > 1 && (text.startsWith(rest) || rest.startsWith(text))) text = `\x1b${text}`;
+    sentEsc = false;
 
     while (text) {
       if (pasted === null) {
         const start = text.indexOf(PASTE_START);
         if (start === -1) {
-          // Balise coupée en fin de paquet : on attend la suite.
-          const cut = ['\x1b[200', '\x1b[20'].find((part) => text.endsWith(part));
-          if (cut) held = cut;
-          const keys = cut ? text.slice(0, -cut.length) : text;
+          // Balise coupée en fin de paquet : on attend la suite. Un ESC seul
+          // n'est pas retenu, sinon la touche Échap ne répondrait plus.
+          let cut = PASTE_START.length - 1;
+          while (cut > 1 && !text.endsWith(PASTE_START.slice(0, cut))) cut -= 1;
+          if (cut > 1) held = text.slice(-cut);
+          const keys = text.slice(0, text.length - held.length);
           if (keys) out.push({ kind: 'keys', text: keys });
+          sentEsc = keys.endsWith('\x1b');
           break;
         }
         if (start > 0) out.push({ kind: 'keys', text: text.slice(0, start) });
@@ -287,11 +307,14 @@ export function pasteSplitter(): (chunk: Buffer | string) => InputChunk[] {
         const all: string = pasted + text;
         const end = all.indexOf(PASTE_END, Math.max(0, pasted.length - PASTE_END.length));
         if (end === -1) {
-          pasted = all.length > PASTE_LIMIT ? null : all;
+          oversized ||= all.length > PASTE_LIMIT;
+          // Trop long : seul le bout qui peut entamer la balise de fin reste.
+          pasted = oversized ? all.slice(1 - PASTE_END.length) : all;
           break;
         }
-        out.push({ kind: 'paste', text: all.slice(0, end) });
+        if (!oversized) out.push({ kind: 'paste', text: all.slice(0, end) });
         pasted = null;
+        oversized = false;
         text = all.slice(end + PASTE_END.length);
       }
     }

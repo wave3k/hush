@@ -30,9 +30,10 @@ replace the secrets at their source.
   receives any key after its creation: secrets added later under its tags are
   not given to it. A count raised above the grant destroys the token.
 - An access request could be replaced in the file between the moment you read it
-  and your approval. The approval is now bound to the content and the
-  requester's key; `hush approve` shows the request and asks first (`--yes` in a
-  script).
+  and your approval, and a secret added under the requested tag in that time
+  was granted without being shown. The approval is now bound to the content, the
+  requester's key and the secrets it would open; `hush approve` shows the
+  request and asks first (`--yes` in a script).
 - Exporting then pruning the audit log could turn a tampered log into an intact
   one, the archive was not compared with the entries, and a back-dated entry
   could move the base point past entries that were kept.
