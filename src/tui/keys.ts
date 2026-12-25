@@ -263,7 +263,9 @@ export function pasteSplitter(): (chunk: Buffer | string) => InputChunk[] {
   let pasted: string | null = null;
   let oversized = false;
   let held = '';
-  let sentEsc = false;
+  // Après un ESC parti comme « Échap » : ce qui est déjà arrivé du reste de la
+  // balise de début, ou null si rien n'est à surveiller.
+  let afterEsc: string | null = null;
 
   return (chunk) => {
     const out: InputChunk[] = [];
@@ -273,17 +275,24 @@ export function pasteSplitter(): (chunk: Buffer | string) => InputChunk[] {
       pasted = null;
       oversized = false;
       held = '';
-      sentEsc = false;
+      afterEsc = null;
       return [{ kind: 'keys', text: piece }];
     }
 
     let text = held + piece;
     held = '';
-    // Coupure juste après l'ESC de la balise : lui est déjà parti comme touche
-    // « Échap », mais la suite reste un collage.
-    const rest = PASTE_START.slice(1);
-    if (sentEsc && text.length > 1 && (text.startsWith(rest) || rest.startsWith(text))) text = `\x1b${text}`;
-    sentEsc = false;
+    // Coupure juste après l'ESC de la balise : la suite reste un collage, même
+    // si elle arrive en plusieurs paquets.
+    if (afterEsc !== null) {
+      const rest = PASTE_START.slice(1);
+      text = afterEsc + text;
+      if (text.startsWith(rest)) text = `\x1b${text}`;
+      else if (rest.startsWith(text)) {
+        afterEsc = text;
+        return out;
+      }
+      afterEsc = null;
+    }
 
     while (text) {
       if (pasted === null) {
@@ -296,7 +305,7 @@ export function pasteSplitter(): (chunk: Buffer | string) => InputChunk[] {
           if (cut > 1) held = text.slice(-cut);
           const keys = text.slice(0, text.length - held.length);
           if (keys) out.push({ kind: 'keys', text: keys });
-          sentEsc = keys.endsWith('\x1b');
+          if (keys.endsWith('\x1b') && !held) afterEsc = '';
           break;
         }
         if (start > 0) out.push({ kind: 'keys', text: text.slice(0, start) });
