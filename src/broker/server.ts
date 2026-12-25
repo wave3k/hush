@@ -9,7 +9,7 @@ import { chmodSync, existsSync, statSync, unlinkSync } from 'node:fs';
 import { countItems, openDb, readMeta } from '../db.ts';
 import { ensureHome, vaultPath } from '../paths.ts';
 import { AuthError, HushError } from '../errors.ts';
-import { unlockVault, type VaultContext } from '../vault.ts';
+import { unlockVault, vaultKeyId, type VaultContext } from '../vault.ts';
 import { verifyIntegrity } from '../integrity.ts';
 import { executeAdminOp, executeOp, isAdminDataOp, isDataOp } from '../ops.ts';
 import { fingerprint } from '../pairing.ts';
@@ -59,6 +59,8 @@ export async function startBroker(home: string): Promise<void> {
   let autoLockSeconds = parseAutoLock(envVar('AUTO_LOCK'));
 
   let ctx: VaultContext | null = null;
+  /** Génération de la VMK détenue : elle change quand le coffre en prend une autre. */
+  let keyId = '';
   let lastActivity = Date.now();
 
   /**
@@ -147,6 +149,7 @@ export async function startBroker(home: string): Promise<void> {
         throw error;
       }
       ctx = opened;
+      keyId = vaultKeyId(db);
       // Coffre modifié hors de Hush : on refuse de l'ouvrir en session.
       // Rotations notées pendant que le coffre était fermé (jetons expirés
       // ou épuisés côté agent) et mise à niveau des items hérités.
@@ -168,6 +171,8 @@ export async function startBroker(home: string): Promise<void> {
     try {
       const { session, ...rest } = request;
       const op = rest as Op;
+      // Clé maîtresse renouvelée par un autre processus : celle-ci ne vaut plus rien.
+      if (ctx && vaultKeyId(ctx.db) !== keyId) wipe(t('clé maîtresse renouvelée'));
 
       if (!SESSIONLESS_OPS.has(op.op)) {
         if (!ctx) throw new AuthError(t('coffre verrouillé — lance `eval "$(hush unlock)"`'));

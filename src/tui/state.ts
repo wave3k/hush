@@ -139,7 +139,7 @@ export type Modal =
       sensitiveCovered?: boolean;
     }
   | { kind: 'invite'; words: string[]; expiresAt: number }
-  | { kind: 'recovery'; words: string[]; fingerprint: string }
+  | { kind: 'recovery'; words: string[]; fingerprint: string; keep?: boolean }
   | { kind: 'init'; password: string; confirm: string; focus: 0 | 1; error?: string }
   | {
       kind: 'connect';

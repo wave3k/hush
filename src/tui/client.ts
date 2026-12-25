@@ -37,7 +37,6 @@ import type { AddOptions, EditPatch, VersionInfo } from '../vault.ts';
 import { inspectVault, type DoctorReport } from '../doctor.ts';
 import { mnemonicToEntropy, normalizeMnemonic } from '../mnemonic.ts';
 import {
-  changeMasterPassword,
   isProvisional,
   setOwnerPassword,
   initVault,
@@ -289,7 +288,7 @@ export class TuiClient {
   /** Les mots de la nouvelle clé de secours si le coffre était provisoire, sinon null. */
   async changePassword(current: string, next: string): Promise<string[] | null> {
     if (next === current) throw new HushError(t('le nouveau mot de passe est identique à l’actuel'));
-    return this.withLocalVault(async (db, path) => {
+    const words = await this.withLocalVault(async (db, path) => {
       const ctx = await unlockVault(db, path, current);
       try {
         return await setOwnerPassword(ctx, next);
@@ -297,6 +296,10 @@ export class TuiClient {
         ctx.vmk.fill(0);
       }
     });
+    // Coffre provisoire : la clé maîtresse a changé, le démon doit rouvrir avec
+    // la nouvelle. Un échec ici ne doit pas faire perdre les mots à afficher.
+    if (words && this.session) await this.unlock(next).catch(() => {});
+    return words;
   }
 
   /** Coffre local installé par un agent, dont le propriétaire n'a pas encore choisi le mot de passe. */
@@ -322,8 +325,8 @@ export class TuiClient {
       return await this.withLocalVault(async (db, path) => {
         const ctx = await unlockWithRecovery(db, path, entropy);
         try {
-          await changeMasterPassword(ctx, next);
-          return replaceKey ? rotateRecoveryKey(ctx) : null;
+          const words = await setOwnerPassword(ctx, next);
+          return words ?? (replaceKey ? rotateRecoveryKey(ctx) : null);
         } finally {
           ctx.vmk.fill(0);
         }

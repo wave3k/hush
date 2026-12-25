@@ -330,7 +330,10 @@ export class TuiApp {
   private clearData(): void {
     // Toute modale sauf celle de déverrouillage meurt avec la session : un
     // formulaire rempli ou une clé de secours ne restent pas à l'écran.
-    if (this.state.modal?.kind !== 'unlock') closeModal(this.state);
+    // Exception : la clé de secours qui remplace celle de l'installation. La
+    // perdre ici laisserait le propriétaire sans aucune.
+    const modal = this.state.modal;
+    if (modal?.kind !== 'unlock' && !(modal?.kind === 'recovery' && modal.keep)) closeModal(this.state);
     this.state.items = [];
     this.state.trash = [];
     this.state.tags = [];
@@ -2555,7 +2558,7 @@ export class TuiApp {
           this.state.modal = null;
           if (words) {
             // Coffre installé par un agent : la clé de secours est neuve, et vue d'abord par son propriétaire.
-            this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne') };
+            this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne'), keep: true };
             this.toast(t('mot de passe choisi'), 'ok');
             return;
           }

@@ -82,7 +82,6 @@ import { LIMITS } from './limits.ts';
 import { DEMO_PASSWORD } from './demo.ts';
 import { resolveId } from './ids.ts';
 import {
-  changeMasterPassword,
   initVault,
   isProvisional,
   setOwnerPassword,
@@ -679,8 +678,9 @@ async function cmdRecover(flags: Record<string, FlagValue>): Promise<void> {
     try {
       const next = await resolveNewPassword();
       warnShort(flags, next);
-      await changeMasterPassword(ctx, next);
-      if (flags['new-recovery-key'] === true) newWords = rotateRecoveryKey(ctx);
+      // Sur un coffre provisoire, les mots sont neufs de toute façon.
+      newWords = await setOwnerPassword(ctx, next);
+      if (!newWords && flags['new-recovery-key'] === true) newWords = rotateRecoveryKey(ctx);
     } finally {
       ctx.vmk.fill(0);
     }
