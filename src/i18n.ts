@@ -234,7 +234,7 @@ export const EN: Record<string, string> = {
   "qui a lu ou changé quoi (50 dernières)": "who read or changed what (last 50)",
   "relire une sauvegarde": "re-read a backup",
   "copie vérifiée (défaut : ~/.hush/backups/)": "verified copy (default: ~/.hush/backups/)",
-  "accorder (--ttl 10m, --uses 1|unlimited, --allow-sensitive)": "grant (--ttl 10m, --uses 1|unlimited, --allow-sensitive)",
+  "accorder (--ttl 10m, --uses 1|unlimited, --allow-sensitive, --yes)": "grant (--ttl 10m, --uses 1|unlimited, --allow-sensitive, --yes)",
   "serveur MCP en stdio (ssh vps hush mcp à distance)": "MCP server over stdio (ssh vps hush mcp remotely)",
   "diagnostic : intégrité, lisibilité, journal, droits": "diagnostics: integrity, readability, log, permissions",
   "générer une nouvelle clé de secours": "generate a new recovery key",

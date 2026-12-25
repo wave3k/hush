@@ -70,3 +70,30 @@ describe('demande d’accès liée à son contenu', () => {
     ctx.db.close();
   });
 });
+
+describe('hush approve en ligne de commande', () => {
+  const cli = (ctx: VaultContext, args: string[]) => {
+    const env = { ...process.env, HUSH_PASSWORD: PASSWORD, HUSH_SESSION: '', HUSH_TOKEN: '', HUSH_LANG: 'fr' };
+    const proc = Bun.spawnSync(['bun', 'run', 'src/main.ts', ...args, '--home', join(ctx.path, '..')], {
+      cwd: join(import.meta.dir, '..'),
+      env,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
+  };
+
+  test('sans terminal, rien n’est accordé sans --yes ; avec, la demande est liée', async () => {
+    const { ctx, id } = await setup();
+
+    const refused = cli(ctx, ['approve', id]);
+    expect(refused.code).not.toBe(0);
+    expect(refused.err).toContain('readme-key');
+    expect(refused.err).toContain('--yes');
+    expect(getRequest(ctx, id).status).toBe('pending');
+
+    expect(cli(ctx, ['approve', id.slice(0, 6), '--yes']).code).toBe(0);
+    expect(getRequest(ctx, id).status).toBe('approved');
+    ctx.db.close();
+  }, 60_000);
+});

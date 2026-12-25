@@ -616,6 +616,10 @@ agent ──hush_get_secret(github, "deploy")──▶ hush mcp
 agent ◀──────────── value ─────────────────────┘
 ```
 
+`hush approve` shows the request and asks before granting (`--yes` in a script).
+The approval is bound to what was read: if the request or the requester's key
+changes in the file in between, it is refused.
+
 - An **approval is an ordinary agent token**, limited to what was requested (one
   secret, or one tag): scope, quota, expiry, key destruction and revocation
   (`hush token revoke`) all come from tokens, and every use writes an audit

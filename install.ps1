@@ -13,7 +13,7 @@
 # It never asks for administrator rights.
 #
 # Options, as environment variables:
-#   HUSH_VERSION         version to install, e.g. 0.2.3 (default: the latest release)
+#   HUSH_VERSION         version to install, e.g. 0.2.4 (default: the latest release)
 #   HUSH_INSTALL_DIR     where to put hush.exe
 #   HUSH_NO_MODIFY_PATH  set to 1 to leave your PATH alone
 #
