@@ -63,6 +63,23 @@ describe('demande d’accès liée à son contenu', () => {
     ctx.db.close();
   });
 
+  test('un secret ajouté sous le tag après la lecture n’est pas accordé à l’aveugle', async () => {
+    const { ctx } = await setup();
+    addItem(ctx, { name: 'ci-token', type: 'note', value: 'a', tags: ['ci'] });
+    const id = createRequest(ctx.db, { kind: 'tag', target: 'ci', reason: 'build', requester: 'mcp' }, generateKeyPair().publicRaw);
+    const shown = getRequest(ctx, id);
+    expect(shown.matches).toBe(1);
+
+    addItem(ctx, { name: 'ci-prod', type: 'note', value: 'b', tags: ['ci'] });
+    expect(() => approveRequest(ctx, id, { digest: shown.digest })).toThrow('a changé');
+    expect(listTokens(ctx.db)).toHaveLength(0);
+
+    const again = getRequest(ctx, id);
+    expect(again.matches).toBe(2);
+    expect(approveRequest(ctx, id, { digest: again.digest }).status).toBe('approved');
+    ctx.db.close();
+  });
+
   test('sans empreinte (client ancien), rien n’est accordé ; la bonne empreinte accorde', async () => {
     const { ctx, id } = await setup();
     expect(() => approveRequest(ctx, id, { digest: undefined as unknown as string })).toThrow('a changé');

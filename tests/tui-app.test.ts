@@ -619,6 +619,38 @@ describe('TuiApp : collage', () => {
     expect(TERMINAL_RESTORE).toContain(PASTE_OFF);
   });
 
+  test('la balise de début est reconnue quel que soit l’endroit de la coupure', () => {
+    const marker = '\x1b[200~';
+    for (let cut = 1; cut < marker.length; cut += 1) {
+      const split = pasteSplitter();
+      const parts = [marker.slice(0, cut), `${marker.slice(cut)}une\ndeux\x1b[201~`].flatMap(split);
+      expect([cut, parts.filter((part) => part.kind === 'paste')]).toEqual([cut, [{ kind: 'paste', text: 'une\ndeux' }]]);
+      // Rien du texte collé ne passe en touches. Échap seul, lui, part tout de suite.
+      expect([cut, parts.filter((part) => part.kind === 'keys').map((part) => part.text)]).toEqual([
+        cut,
+        cut === 1 ? ['\x1b'] : [],
+      ]);
+    }
+  });
+
+  test('un collage trop long est jeté jusqu’à sa balise de fin', () => {
+    const split = pasteSplitter();
+    const huge = 'x'.repeat(4 * 1024 * 1024 + 1);
+    expect(split(`\x1b[200~${huge}`)).toEqual([]);
+    expect(split('\nsuite\r\n')).toEqual([]);
+    expect(split('encore\r\x1b[20')).toEqual([]);
+    expect(split('1~b')).toEqual([{ kind: 'keys', text: 'b' }]);
+  });
+
+  test('sans balise de fin, Ctrl-C rend toujours la main', () => {
+    for (const start of ['abc', 'x'.repeat(4 * 1024 * 1024 + 1)]) {
+      const split = pasteSplitter();
+      split(`\x1b[200~${start}`);
+      expect(split('\x03')).toEqual([{ kind: 'keys', text: '\x03' }]);
+      expect(split('a')).toEqual([{ kind: 'keys', text: 'a' }]);
+    }
+  });
+
   test('la valeur saisie reste masquée', () => {
     const { inner } = open(2);
     withSize(120, 30, () => inner.handlePaste('motdepasse-visible'));
