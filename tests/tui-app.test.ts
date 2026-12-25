@@ -475,6 +475,92 @@ describe('TuiApp : coffre provisoire (installé par un agent)', () => {
   });
 });
 
+describe('TuiApp : formulaires ouverts sur un coffre verrouillé', () => {
+  type Modal = Record<string, unknown> & { kind: string };
+  const words = Array.from({ length: 24 }, (_, index) => `mot${index}`);
+
+  function locked(client: Record<string, unknown> = {}): Internals {
+    const inner = internals(new TuiApp(tempHome()));
+    inner.state.screen = 'settings';
+    inner.state.unlocked = false;
+    Object.assign(inner, {
+      client: { isRemote: false, hasLocalVault: true, status: async () => null, contexts: () => [], ...client },
+    });
+    return inner;
+  }
+  const press = (inner: Internals, ...keys: string[]) => {
+    for (const key of keys) withSize(120, 30, () => inner.handleKey(key));
+  };
+  const modalOf = (inner: Internals) => inner.state.modal as unknown as Modal | null;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const screen = (inner: Internals) => renderLayout(inner.state, 120, 30).text.replace(/\x1b\[[0-9;]*m/g, '');
+
+  test('mot de passe, clé de secours, récupération et diagnostic reçoivent la frappe', () => {
+    const forms: Array<[Modal, string, string]> = [
+      [{ kind: 'recover', phrase: '', next: '', confirm: '', replace: false, focus: 0 }, 'phrase', 'mot de passe oublié'],
+      [{ kind: 'passwd', current: '', next: '', confirm: '', focus: 0 }, 'current', 'Nouveau'],
+      [{ kind: 'recovery-key', password: '' }, 'password', 'nouvelle clé de secours'],
+      [{ kind: 'doctor', password: '', report: null }, 'password', 'Mot de passe'],
+    ];
+    for (const [modal, field, title] of forms) {
+      const inner = locked();
+      inner.state.modal = modal as unknown as ViewState['modal'];
+      press(inner, 'a', 'b');
+      expect([modal.kind, modalOf(inner)?.kind, modalOf(inner)?.[field]]).toEqual([modal.kind, modal.kind, 'ab']);
+      expect(screen(inner)).toContain(title);
+    }
+  });
+
+  test('depuis l’écran verrouillé, f récupère le coffre et la nouvelle clé reste affichée', async () => {
+    let received: unknown[] = [];
+    const inner = locked({
+      recover: async (...args: unknown[]) => {
+        received = args;
+        return words;
+      },
+    });
+    inner.state.screen = 'main';
+
+    press(inner, 'f', ...'les mots', 'enter', ...'nouveau', 'enter', ...'nouveau', 'enter', 'right', 'enter');
+    await settle();
+    expect(received).toEqual(['les mots', 'nouveau', true]);
+    expect(modalOf(inner)).toMatchObject({ kind: 'recovery', words });
+
+    // Ni une touche quelconque, ni la fin d'une session du démon ne la retirent.
+    press(inner, 'j', 'a');
+    (inner as unknown as { clearData(): void }).clearData();
+    expect(modalOf(inner)).toMatchObject({ kind: 'recovery', words });
+    expect(screen(inner)).toContain('mot23');
+
+    press(inner, 'enter');
+    expect(modalOf(inner)).toBeNull();
+  });
+
+  test('depuis les coffres : appairer, créer et oublier un coffre', () => {
+    const connect = locked();
+    connect.state.screen = 'contexts';
+    press(connect, 'n', 'v');
+    expect(modalOf(connect)).toMatchObject({ kind: 'connect', host: 'v' });
+
+    const init = locked();
+    init.state.screen = 'contexts';
+    press(init, 'a', 'x');
+    expect(modalOf(init)).toMatchObject({ kind: 'init', password: 'x' });
+
+    let forgotten = '';
+    const forget = locked({
+      disconnect: (name: string) => {
+        forgotten = name;
+      },
+    });
+    forget.state.screen = 'contexts';
+    forget.state.contexts = [{ name: 'vps', remote: true }] as unknown as ViewState['contexts'];
+    forget.state.ctxSel = 0;
+    press(forget, 'x', 'enter');
+    expect(forgotten).toBe('vps');
+  });
+});
+
 describe('TuiApp : collage', () => {
   const KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\r\nb3BlbnNzaC1rZXk\r\n-----END OPENSSH PRIVATE KEY-----\r\n';
 
