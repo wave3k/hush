@@ -342,14 +342,15 @@ describe('journal d\'audit — rétention, CLI', () => {
 
   test('prune avec une archive périmée refuse et ne supprime rien', async () => {
     const { home, ctx } = await setup();
-    seed(ctx, 3, 1);
-    const archive = join(home, 'old.json');
-    cli(home, ['audit', 'export', archive]);
-    // Deux vieilles entrées de plus APRÈS l'archive : elle ne couvre plus le plan.
+    seed(ctx, 3, 0);
     const past = Date.now() - 390 * 86_400_000;
     for (let i = 0; i < 2; i += 1) {
       appendAudit(ctx.db, { actor: { kind: 'local' }, action: 'vieux2', outcome: 'ok' }, ctx, past + i * 1000);
     }
+    appendAudit(ctx.db, { actor: { kind: 'local' }, action: 'recent', outcome: 'ok' }, ctx);
+    const archive = join(home, 'old.json');
+    // L'archive s'arrête avant les entrées de 390 jours, que la purge prendrait.
+    cli(home, ['audit', 'export', archive, '--keep-days', '395']);
     const before = (JSON.parse(cli(home, ['audit', '--json']).out) as { total: number }).total;
     ctx.db.close();
 

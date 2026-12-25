@@ -41,7 +41,7 @@ import { appendAudit, auditQuietly, ensureAuditKey, readAudit, type AuditActor }
 import type { KdfParams } from './crypto.ts';
 import { AuthError, HushError } from './errors.ts';
 import { checkLength, cleanItemName, cleanName, cleanTags, LIMITS, nameKey } from './limits.ts';
-import { assertUnlockAllowed, clearUnlockFailures, registerUnlockFailure } from './unlockLimit.ts';
+import { assertUnlockAllowed, clearUnlockFailures, registerUnlockFailure, takeUnlockTurn } from './unlockLimit.ts';
 import { dirname } from 'node:path';
 
 export const ITEM_TYPES = [
@@ -281,19 +281,24 @@ export async function unlockVault(
   actor: AuditActor = { kind: 'local' },
 ): Promise<VaultContext> {
   const home = dirname(path);
-  assertUnlockAllowed(home);
-
-  const meta = readMeta(db);
-  const aad = masterAad(meta.wrapVersion, meta.kdf, meta.kdfSalt);
-
-  const opened = await openWithPassword(password, meta.kdfSalt, meta.kdf, meta.wrapMaster, aad);
+  const release = await takeUnlockTurn(home);
+  let meta: VaultMeta;
+  let opened: Awaited<ReturnType<typeof openWithPassword>>;
+  try {
+    assertUnlockAllowed(home);
+    meta = readMeta(db);
+    const aad = masterAad(meta.wrapVersion, meta.kdf, meta.kdfSalt);
+    opened = await openWithPassword(password, meta.kdfSalt, meta.kdf, meta.wrapMaster, aad);
+    if (opened) clearUnlockFailures(home);
+    else registerUnlockFailure(home);
+  } finally {
+    release();
+  }
   if (!opened) {
-    registerUnlockFailure(home);
     auditQuietly(db, { actor, action: 'unlock', outcome: 'denied', detail: t('mot de passe maître incorrect') });
     throw new AuthError(t('mot de passe maître incorrect'));
   }
   const { kek, plaintext: vmk } = opened;
-  clearUnlockFailures(home);
 
   // Coffre antérieur au journal d'audit : la paire de clés est créée ici, avant
   // tout sceau. Sur un coffre dont le sceau couvre déjà la clé (v2), une clé

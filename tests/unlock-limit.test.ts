@@ -210,3 +210,39 @@ describe('unlockVault', () => {
     expect(readUnlockState(home).failures).toBe(0);
   });
 });
+
+describe('essais simultanés', () => {
+  async function vault() {
+    const home = tempHome();
+    const path = join(home, 'vault.db');
+    const db = openDb(path, { create: true });
+    await initVault(db, path, PASSWORD);
+    return { home, path, db };
+  }
+
+  test('lancés ensemble, ils ne passent pas tous le contrôle du délai', async () => {
+    const { home, path, db } = await vault();
+    registerUnlockFailure(home);
+    registerUnlockFailure(home);
+
+    const results = await Promise.allSettled(Array.from({ length: 6 }, () => unlockVault(db, path, 'faux')));
+    const reasons = results.map((result) => (result.status === 'rejected' ? String(result.reason) : 'ouvert'));
+
+    expect(reasons.filter((reason) => reason.includes('incorrect'))).toHaveLength(1);
+    expect(reasons.filter((reason) => reason.includes('trop de tentatives'))).toHaveLength(5);
+    expect(readUnlockState(home).failures).toBe(3);
+    db.close();
+  });
+
+  test('de bons mots de passe simultanés attendent leur tour, aucun n’est refusé', async () => {
+    const { home, path, db } = await vault();
+    registerUnlockFailure(home);
+    registerUnlockFailure(home);
+
+    const opened = await Promise.all(Array.from({ length: 5 }, () => unlockVault(db, path, PASSWORD)));
+
+    expect(opened).toHaveLength(5);
+    expect(existsSync(`${unlockStatePath(home)}.lock`)).toBe(false);
+    db.close();
+  });
+});

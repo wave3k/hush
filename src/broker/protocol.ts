@@ -27,7 +27,7 @@ export type AdminOp =
   | { op: 'audit'; filter?: AuditFilter }
   | { op: 'backup'; dest: string }
   | { op: 'audit.retention'; keepDays: number }
-  | { op: 'audit.export'; keepDays: number; dest: string }
+  | { op: 'audit.export'; keepDays: number; dest: string; force?: boolean }
   | { op: 'audit.prune'; keepDays: number; archive: string; dryRun?: boolean }
   | { op: 'requests'; pendingOnly?: boolean }
   | { op: 'approve'; id: string; digest: string; ttlSeconds?: number | null; uses?: number | null; allowSensitive?: boolean }

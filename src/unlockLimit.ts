@@ -24,7 +24,7 @@
  * contre un processus hostile qui écrit dans le dossier du coffre. Le rempart
  * réel reste le compte dédié (voir contrib/systemd).
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { t } from './i18n.ts';
 import { AuthError } from './errors.ts';
@@ -94,6 +94,60 @@ export function delayFor(failures: number): number {
   if (failures < FIRST_DELAY_AT) return 0;
   if (failures >= HARD_LOCK_AT) return HARD_LOCK_MS;
   return 1000 * 2 ** (failures - FIRST_DELAY_AT);
+}
+
+/** Un détenteur disparu ne bloque pas les suivants au-delà. */
+const STALE_MS = 60_000;
+const WAIT_MS = 50;
+
+const alive = (pid: number): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+};
+
+/**
+ * Un essai à la fois par coffre, tous processus confondus, du contrôle du délai
+ * jusqu'à l'enregistrement du résultat : sinon des essais lancés ensemble
+ * passent tous le contrôle avant qu'aucun échec ne soit écrit. Les bons mots de
+ * passe attendent leur tour, ils ne sont pas refusés. Renvoie la libération.
+ */
+export async function takeUnlockTurn(home: string): Promise<() => void> {
+  const lock = `${unlockStatePath(home)}.lock`;
+  if (!existsSync(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
+  const deadline = Date.now() + 2 * STALE_MS;
+
+  for (;;) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+      return () => {
+        try {
+          unlinkSync(lock);
+        } catch {
+          /* déjà retiré */
+        }
+      };
+    } catch (error) {
+      // Dossier en lecture seule : le compteur ne s'écrira pas non plus, et
+      // refuser d'ouvrir le coffre n'aiderait personne.
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return () => {};
+    }
+
+    try {
+      if (!alive(Number(readFileSync(lock, 'utf8'))) || Date.now() - statSync(lock).mtimeMs > STALE_MS) {
+        unlinkSync(lock);
+        continue;
+      }
+    } catch {
+      continue; // libéré entre-temps
+    }
+    if (Date.now() > deadline) throw new AuthError(t('trop de tentatives — réessaie dans {n} s', { n: STALE_MS / 1000 }));
+    await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
+  }
 }
 
 /**

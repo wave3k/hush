@@ -132,7 +132,9 @@ Every failed unlock is counted in `unlock-state.json`, next to the vault:
 
 The delay is checked **before** Argon2id: a refused attempt derives nothing, so
 an attacker gets no CPU or memory out of the server, and the password is not
-even compared. A success clears the file.
+even compared. A success clears the file. Password attempts on one vault take
+turns, across processes, from the check to the recorded result, so attempts
+started together cannot all slip past the delay.
 
 The state is a file rather than memory on purpose: the in-process counter was
 lost on every daemon restart, and a CLI run outside a session (`hush get` with
@@ -177,9 +179,11 @@ hush audit export archive.json          # decrypted archive, written 0600, re-re
 hush audit prune --archive archive.json # verifies the archive, asks, purges
 ```
 
-`prune` refuses if the archive does not match exactly what would be deleted —
-another vault's archive, or one taken before new entries aged in. Deletion is
-always the consequence of a verified archive, never the other way round.
+`prune` refuses if the archive does not match, row for row, what would be
+deleted — another vault's archive, or one taken before new entries aged in.
+Deletion is always the consequence of a verified archive, never the other way
+round. Only the unbroken head of the log is purged, up to the first entry to
+keep, and nothing is exported or purged while the log is reported as tampered.
 
 ### What this does and does not protect
 

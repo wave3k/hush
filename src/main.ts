@@ -1317,6 +1317,7 @@ async function cmdAuditExport(flags: Record<string, FlagValue>, positional: stri
     op: 'audit.export',
     keepDays: days,
     dest: file,
+    force: flags.force === true,
   });
 
   if (isJson(flags)) {
