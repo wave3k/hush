@@ -159,8 +159,9 @@ HUSH_PASSWORD=simple hush init --provisional   # or without HUSH_PASSWORD: three
 Until you pick your own, the vault refuses every write, and no recovery key is
 shown to anyone. Open `hush` and sign in with the provisional password: the TUI
 immediately asks you to choose your password, then shows your recovery key once
-(the one from the installation is replaced). `hush passwd` does the same from
-the command line.
+(the one from the installation is replaced). The vault also gets a new master
+key, so a copy kept by whoever installed it opens nothing you add afterwards.
+`hush passwd` does the same from the command line.
 
 ### Give an agent access
 

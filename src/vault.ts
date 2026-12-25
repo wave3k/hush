@@ -37,7 +37,7 @@ import {
 } from './db.ts';
 import { entropyToMnemonic } from './mnemonic.ts';
 import { sealIntegrity, upgradeIntegrity, verifyIntegrity } from './integrity.ts';
-import { appendAudit, auditQuietly, ensureAuditKey, type AuditActor } from './audit.ts';
+import { appendAudit, auditQuietly, ensureAuditKey, readAudit, type AuditActor } from './audit.ts';
 import type { KdfParams } from './crypto.ts';
 import { AuthError, HushError } from './errors.ts';
 import { checkLength, cleanItemName, cleanName, cleanTags, LIMITS, nameKey } from './limits.ts';
@@ -668,13 +668,83 @@ export async function changeMasterPassword(ctx: VaultContext, newPassword: strin
 }
 
 /**
- * Pose le vrai mot de passe. Sur un coffre provisoire, la clé de secours est
- * renouvelée d'abord : celle de l'installation a pu passer sous les yeux de
- * l'agent. Renvoie les nouveaux mots, à montrer une seule fois, ou null.
+ * Pose le vrai mot de passe. Un coffre provisoire change en plus de clé
+ * maîtresse et de clé de secours. Renvoie alors les nouveaux mots, à montrer
+ * une seule fois, sinon null.
  */
 export async function setOwnerPassword(ctx: VaultContext, newPassword: string): Promise<string[] | null> {
-  const words = isProvisional(ctx.db) ? rotateRecoveryKey(ctx) : null;
+  if (isProvisional(ctx.db)) return rekeyProvisionalVault(ctx, newPassword);
   await changeMasterPassword(ctx, newPassword);
+  return null;
+}
+
+/** Change à chaque nouvelle VMK : le démon y voit que la sienne ne vaut plus rien. */
+export const vaultKeyId = (db: Database): string => getMetaText(db, KEY_ID) ?? '';
+const KEY_ID = 'vault.key_id';
+
+/**
+ * L'installateur connaît le mot de passe provisoire, donc la VMK, et a pu
+ * garder une copie du fichier. Réemballer la même clé lui laisserait lire tout
+ * ce qui sera ajouté ensuite : avant le premier secret, tout est refait sous une
+ * VMK neuve. Le coffre garde son identifiant, donc son empreinte d'appairage.
+ */
+async function rekeyProvisionalVault(ctx: VaultContext, newPassword: string): Promise<string[]> {
+  if (!newPassword) throw new HushError(t('le nouveau mot de passe ne peut pas être vide'));
+  if (!recoveryForced.has(ctx)) verifyIntegrity(ctx);
+
+  const kdf = DEFAULT_KDF;
+  const salt = randomBytesN(16);
+  const vmk = randomBytesN(32);
+  const entropy = randomBytesN(32);
+  const words = entropyToMnemonic(entropy);
+  const kek = await deriveKekChecked(newPassword, salt, kdf);
+  const wrapMaster = seal(kek, vmk, masterAad(2, kdf, salt));
+  const wrapRecovery = seal(recoveryKek(entropy), vmk, AAD.vmk);
+  kek.fill(0);
+  entropy.fill(0);
+
+  atomic(ctx.db, () => {
+    // Hush refuse toute écriture sur un coffre provisoire : un secret déjà là a
+    // été posé avec la clé de l'installateur, on ne le reprend pas à son compte.
+    if (ctx.db.query('SELECT 1 FROM items UNION ALL SELECT 1 FROM item_versions LIMIT 1').get()) {
+      throw new HushError(
+        t('ce coffre provisoire contient déjà des secrets, écrits en contournant Hush : crée un coffre neuf (hush init)'),
+      );
+    }
+
+    // Le journal de l'installation est relu avec l'ancienne clé puis réécrit.
+    const history = readAudit(ctx, { limit: 0 });
+    // Rien de ce que l'installateur a pu préparer ne survit.
+    for (const table of ['audit', 'tokens', 'token_keys', 'requests', 'pairing_codes', 'pending_rotations']) {
+      ctx.db.query(`DELETE FROM ${table}`).run();
+    }
+    ctx.db.query("DELETE FROM meta WHERE key LIKE 'audit.%' OR key = ?").run(PROVISIONAL_KEY);
+    setMeta(ctx.db, 'kdf.memory_kib', kdf.memoryKiB);
+    setMeta(ctx.db, 'kdf.iterations', kdf.iterations);
+    setMeta(ctx.db, 'kdf.parallelism', kdf.parallelism);
+    setMeta(ctx.db, 'kdf.salt', salt);
+    setMeta(ctx.db, 'wrap.master', wrapMaster);
+    setMeta(ctx.db, 'wrap.master.v', 2);
+    setMeta(ctx.db, 'wrap.recovery', wrapRecovery);
+    setMeta(ctx.db, KEY_ID, uuid());
+
+    const fresh = { db: ctx.db, vmk, meta: { vaultId: ctx.meta.vaultId, wrapVersion: 2 } };
+    ensureAuditKey(fresh);
+    for (const entry of history.entries.reverse()) {
+      const { actor, action, item, outcome, detail } = entry;
+      appendAudit(ctx.db, { actor, action, item, outcome, detail }, undefined, entry.ts);
+    }
+    const detail =
+      history.state === 'altéré'
+        ? t('coffre provisoire repris, clé maîtresse renouvelée · journal d’installation altéré')
+        : t('coffre provisoire repris, clé maîtresse renouvelée');
+    appendAudit(ctx.db, { actor: { kind: 'local' }, action: 'passwd', outcome: 'ok', detail }, fresh);
+    sealIntegrity(fresh);
+  });
+
+  ctx.vmk.fill(0);
+  ctx.vmk = vmk;
+  ctx.meta = readMeta(ctx.db);
   return words;
 }
 

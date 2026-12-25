@@ -57,9 +57,13 @@ from modifying the rows of the file.
 - root.
 - The clipboard, shell history, screenshots.
 - A weak or reused master password.
-- After a password leak: whoever knows it **and** can write the file can put the
-  old envelope back (the VMK does not change). Restore a safe backup and rotate
-  the secrets.
+- After a password leak: `hush passwd` re-wraps the same VMK. Whoever knew the
+  old password **and** holds a copy of the file from that time (reading it is
+  enough, and a backup counts) still has the VMK, and can decrypt everything they
+  can read afterwards, including secrets added later. Create a new vault and
+  rotate the secrets at their source. The one exception is a provisional vault:
+  choosing the owner's password replaces the VMK, so the installer's copy opens
+  nothing added after that.
 - An unpaired machine that keeps its SSH key: remove the key too.
 
 ## Deploying so that the boundary is real
