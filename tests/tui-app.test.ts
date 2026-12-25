@@ -512,6 +512,16 @@ describe('TuiApp : collage', () => {
     expect(inner.state.quit).toBeFalsy();
   });
 
+  test('dans la recherche, les lettres des onglets restent du texte', () => {
+    const inner = internals(new TuiApp(tempHome()));
+    inner.state.screen = 'main';
+    inner.state.unlocked = true;
+    inner.state.filtering = true;
+    withSize(120, 30, () => inner.handlePaste('tacps?q'));
+    expect(inner.state.filter).toBe('tacps?q');
+    expect(inner.state.screen).toBe('main');
+  });
+
   test('les balises sont reconnues même coupées entre deux paquets', () => {
     const split = pasteSplitter();
     const parts = ['a\x1b[200', '~une\ndeux\x1b[2', '01~b'].flatMap(split);

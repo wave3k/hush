@@ -41,7 +41,9 @@ replace the secrets at their source.
   reading access requests postponed the daemon's auto-lock.
 - Classic TUI: a pasted newline acted as Enter, so a multi-line key spilled into
   other fields in clear and only its first line was saved. The secret value is
-  now masked while typing, and the mask no longer reveals its length.
+  now masked while typing, and the mask no longer reveals its length. Typing or
+  pasting `t`, `c`, `p`, `a`, `s` or `?` in the search field no longer switches
+  tabs.
 - `HUSH_NEW_PASSWORD` was passed to the commands run by `hush exec`.
 - `hush audit export` overwrote an existing file and kept its permissions. It now
   needs `--force`, and writes `0600`.
