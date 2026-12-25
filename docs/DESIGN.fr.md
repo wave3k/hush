@@ -652,7 +652,12 @@ entre-temps dans le fichier, il est refusé.
   le démon dérive la VMK et la garde **en mémoire uniquement**.
 - En échange, le démon remet un **jeton de session** (`hushs_…`), comme `ssh-agent` :
   `eval "$(hush unlock)"` l'exporte dans `HUSH_SESSION` pour ce shell
-  (`--shell fish` pour fish). La TUI le garde en mémoire.
+  (`--shell fish` pour fish). La TUI n'en hérite pas : elle demande le mot de
+  passe et garde sa propre session en mémoire.
+- Une session remise à un shell **n'accorde rien** : `approve`, `token.create` et
+  `token.rotate` portent aussi le mot de passe maître, vérifié par le démon (et
+  compté par la limitation des tentatives). Seule la session de la TUI en est
+  dispensée.
 - **Sans jeton de session, le démon refuse** tout ce qui touche aux secrets, même
   déverrouillé : un agent lancé ailleurs sous le même compte n'obtient rien. Il
   lui faut un jeton d'agent. Limite : un processus lancé depuis le shell qui

@@ -7,7 +7,7 @@ import { WORDLIST } from './wordlist.ts';
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { resolve as resolvePath } from 'node:path';
-import { countPending, createRequest, describeTarget, pollRequest, pollRequestSealed, REQUEST_TTL_MS, type AccessRequest, type RequestKind } from './requests.ts';
+import { countPending, createRequest, describeClaim, describeTarget, pollRequest, pollRequestSealed, REQUEST_TTL_MS, type AccessRequest, type RequestKind, type RequestTool } from './requests.ts';
 import { lendChoices, parseSelection } from './lend.ts';
 import { checkEnvName, defaultEnvName, execWithSecret } from './exec.ts';
 import { checkGithubToken } from './githubCheck.ts';
@@ -35,6 +35,7 @@ import {
   type InvitePayload,
   type RpcRequest,
   type StatusPayload,
+  GRANT_OPS,
 } from './broker/protocol.ts';
 import {
   applyRetention,
@@ -272,6 +273,18 @@ function readWithTokenLocal<T>(dir: string, op: DataOp, token: string): T {
   }
 }
 
+/** Mot de passe redemandé alors qu'une session est ouverte. */
+async function ownerPassword(): Promise<string> {
+  try {
+    return await resolvePassword(false);
+  } catch (error) {
+    if (!(error instanceof AuthError)) throw error;
+    throw new AuthError(
+      t('depuis une session de shell, cette action demande le mot de passe maître : lance-la dans un terminal, ou définis HUSH_PASSWORD'),
+    );
+  }
+}
+
 /**
  * Opérations d'administration sur le coffre de cette machine. Avec un coffre
  * distant sélectionné, on refuse : agir en silence sur le coffre local ferait
@@ -282,7 +295,11 @@ async function withAdmin<T>(flags: Record<string, FlagValue>, op: AdminDataOp): 
   const session = shellSession();
   if (session) {
     const status = await tryCall<StatusPayload>(dir, { op: 'status', session });
-    if (status?.unlocked) return call<T>(dir, { ...op, session });
+    if (status?.unlocked) {
+      // Une session de shell s'hérite : elle ne suffit pas pour fabriquer un accès.
+      const password = GRANT_OPS.has(op.op) && status.session_valid ? await ownerPassword() : undefined;
+      return call<T>(dir, { ...op, session, ...(password ? { password } : {}) });
+    }
   }
 
   const path = vaultPath(dir);
@@ -451,16 +468,20 @@ async function cmdUnlock(flags: Record<string, FlagValue>): Promise<void> {
       ? t('auto-lock après {auto_lock_seconds} d’inactivité', { auto_lock_seconds: formatDuration(status.auto_lock_seconds) })
       : t('auto-lock désactivé');
 
+  const inherited = t('  Ne lance pas d’agent depuis ce shell : il hériterait de la session et lirait tous les secrets.');
+
   // Sous « eval "$(…)" », stdout est lu par le shell : seule la ligne d'export y va.
   if (!process.stdout.isTTY) {
     process.stdout.write(`${line}\n`);
     ui.err(`${ui.ok('✓')} ${t('Session déverrouillée')} ${ui.dim(`· ${autoLock}`)}`);
+    ui.err(ui.warn(inherited));
     return;
   }
 
   ui.out(`${ui.ok('✓')} ${t('Coffre déverrouillé')} ${ui.dim(`· ${autoLock}`)}`);
   ui.out();
   ui.out(ui.warn(t('  Seuls les shells qui détiennent le jeton de session y ont accès.')));
+  ui.out(ui.warn(inherited));
   ui.out(ui.dim(t('  Pour ce shell, colle :')));
   ui.out(`   ${line}`);
   ui.out(ui.dim(t('  La prochaine fois :  eval "$(hush unlock)"')));
@@ -912,6 +933,11 @@ async function cmdApprove(flags: Record<string, FlagValue>, positional: string[]
     if (askSensitive || flags.yes !== true) {
       ui.err(t('{requester} demande {target}', { requester: ui.bright(safeText(shown.requester)), target: ui.bright(safeText(describeTarget(shown))) }));
       ui.err(ui.dim(t('  raison déclarée : {reason}', { reason: safeText(shown.reason || '—') })));
+      const claim = describeClaim(shown);
+      if (claim) {
+        ui.err(t('  annonce de l’agent : {claim}', { claim: safeText(claim) }));
+        ui.err(ui.dim(t('  (non vérifiée : l’accès accordé ne se limite pas à cet usage)')));
+      }
       ui.err(ui.dim(t('  secrets ouverts : {n}', { n: shown.matches ?? 0 })));
     }
     if (askSensitive) {
@@ -2353,6 +2379,8 @@ function handleRequestRpc(asked: Record<string, unknown>, dbPath: string): unkno
           target: typeof asked.target === 'string' ? asked.target : '',
           reason: typeof asked.reason === 'string' ? asked.reason : '',
           requester: typeof asked.requester === 'string' ? asked.requester : 'agent',
+          tool: asked.tool as RequestTool | undefined,
+          command: Array.isArray(asked.command) ? (asked.command as string[]) : undefined,
         },
         pubkey,
       );

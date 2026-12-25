@@ -10,7 +10,7 @@ import { nameKey } from './limits.ts';
 import type { ItemFull, ItemSummary } from './ops.ts';
 import { vaultPath } from './paths.ts';
 import { rpcRaw } from './remote.ts';
-import { createRequest, openGrant, pollRequest, type RequestBody, type RequestState, type RequestStatus } from './requests.ts';
+import { createRequest, openGrant, pollRequest, type RequestInput, type RequestState, type RequestStatus } from './requests.ts';
 import { authenticateToken, readWithToken, tokenCovers, type TokenInfo } from './tokens.ts';
 
 /**
@@ -27,7 +27,7 @@ export interface TokenStatus {
 export interface McpBackend {
   /** Montré à l'agent dans hush_status. */
   readonly label: string;
-  createRequest(body: RequestBody, publicRaw: Uint8Array): Promise<string>;
+  createRequest(body: RequestInput, publicRaw: Uint8Array): Promise<string>;
   pollRequest(id: string, privateKey: KeyObject, publicRaw: Uint8Array): Promise<RequestState>;
   /** Ce jeton ouvre-t-il ce secret ? Sans rien consommer. */
   canRead(token: string, name: string): Promise<boolean>;
@@ -55,7 +55,7 @@ export class LocalBackend implements McpBackend {
     return this.db;
   }
 
-  async createRequest(body: RequestBody, publicRaw: Uint8Array): Promise<string> {
+  async createRequest(body: RequestInput, publicRaw: Uint8Array): Promise<string> {
     return createRequest(this.vault(), body, publicRaw);
   }
 
@@ -94,13 +94,15 @@ export class RemoteBackend implements McpBackend {
     return `${this.entry.name} (${this.entry.target})`;
   }
 
-  async createRequest(body: RequestBody, publicRaw: Uint8Array): Promise<string> {
+  async createRequest(body: RequestInput, publicRaw: Uint8Array): Promise<string> {
     const data = await rpcRaw<{ id: string }>(this.entry, {
       op: 'request.create',
       kind: body.kind,
       target: body.target,
       reason: body.reason,
       requester: body.requester,
+      tool: body.tool,
+      command: body.command,
       pubkey: Buffer.from(publicRaw).toString('base64'),
     });
     return data.id;

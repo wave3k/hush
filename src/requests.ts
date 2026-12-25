@@ -35,7 +35,11 @@ export const DEFAULT_GRANT_TTL_SECONDS = 10 * 60;
 /** Une raison au-delà ne serait pas lue en entier avant de décider. */
 export const REASON_MAX = 300;
 
+/** Une commande au-delà est coupée, et la coupe est signalée. */
+export const COMMAND_MAX = 1000;
+
 export type RequestKind = 'item' | 'tag';
+export type RequestTool = 'hush_exec' | 'hush_get_secret';
 export type RequestStatus = 'pending' | 'approved' | 'denied' | 'expired';
 
 export interface RequestBody {
@@ -45,7 +49,25 @@ export interface RequestBody {
   reason: string;
   /** Qui demande : client MCP et processus. */
   requester: string;
+  /*
+   * Ce que l'agent annonce vouloir faire. Déclaratif : l'accès accordé est un
+   * jeton sur le secret, il ne se limite ni à cet outil ni à cette commande.
+   */
+  tool?: RequestTool;
+  /** La commande de « hush_exec », en une ligne. */
+  command?: string;
+  /** Caractères de la commande laissés de côté (au-delà de COMMAND_MAX). */
+  command_cut?: number;
 }
+
+/** Ce que dépose un demandeur : la commande y est encore une liste d'arguments. */
+export interface RequestInput extends Omit<RequestBody, 'command' | 'command_cut'> {
+  command?: string[];
+}
+
+/** Une ligne sans ambiguïté : un argument vide, avec espaces ou spécial est entre guillemets. */
+export const formatCommand = (argv: string[]): string =>
+  argv.map((part) => (/^[\w\-./:=@%+,]+$/.test(part) ? part : JSON.stringify(part))).join(' ');
 
 export interface AccessRequest extends RequestBody {
   id: string;
@@ -81,12 +103,31 @@ interface RequestRow {
 }
 
 function requestDigest(id: string, body: RequestBody, pubkey: Uint8Array, covered: string[]): string {
-  const parts = [id, body.kind, body.target, body.reason, body.requester, Buffer.from(pubkey).toString('base64'), ...covered];
+  const parts = [
+    id,
+    body.kind,
+    body.target,
+    body.reason,
+    body.requester,
+    body.tool ?? '',
+    body.command ?? '',
+    body.command_cut ?? 0,
+    Buffer.from(pubkey).toString('base64'),
+    ...covered,
+  ];
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
 const bodyInfo = (id: string) => `hush/request/v1:${id}`;
 const grantInfo = (id: string) => `hush/grant/v1:${id}`;
+
+/** L'usage annoncé par l'agent, ou '' s'il n'a rien annoncé. */
+export function describeClaim(body: Pick<RequestBody, 'tool' | 'command' | 'command_cut'>): string {
+  if (body.tool === 'hush_get_secret') return t('lire la valeur elle-même');
+  if (body.tool !== 'hush_exec' || !body.command) return '';
+  const cut = body.command_cut ? ` ${t('… (+{n} caractères non affichés)', { n: body.command_cut })}` : '';
+  return `${t('lancer')} ${body.command}${cut}`;
+}
 
 export const describeTarget = (body: Pick<RequestBody, 'kind' | 'target'>): string =>
   body.kind === 'tag' ? `#${body.target}` : body.target;
@@ -105,7 +146,7 @@ export function countPending(db: Database, now = Date.now()): number {
 // ---------------------------------------------------------------- côté agent
 
 /** Dépose une demande. Ne demande que la clé publique d'audit. */
-export function createRequest(db: Database, body: RequestBody, publicRaw: Uint8Array): string {
+export function createRequest(db: Database, body: RequestInput, publicRaw: Uint8Array): string {
   const rawTarget = String(body.target ?? '').normalize('NFC').trim();
   if (!rawTarget) throw new HushError(t('demande vide : précise un secret ou un tag'));
   // Nom de secret ou tag : même refus que cleanName (invisibles, compatibilité,
@@ -135,6 +176,12 @@ export function createRequest(db: Database, body: RequestBody, publicRaw: Uint8A
     reason: safeText(body.reason).trim().slice(0, REASON_MAX),
     requester,
   };
+  if (body.tool === 'hush_exec' || body.tool === 'hush_get_secret') clean.tool = body.tool;
+  if (clean.tool === 'hush_exec' && Array.isArray(body.command) && body.command.every((part) => typeof part === 'string')) {
+    const line = safeText(formatCommand(body.command));
+    clean.command = line.slice(0, COMMAND_MAX);
+    if (line.length > COMMAND_MAX) clean.command_cut = line.length - COMMAND_MAX;
+  }
   const now = Date.now();
 
   atomic(db, () => {

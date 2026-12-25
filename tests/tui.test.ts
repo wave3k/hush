@@ -805,6 +805,44 @@ describe('demande d’accès dans la TUI', () => {
     expect(lines.some((line) => line.includes('plus tard'))).toBe(true);
   });
 
+  for (const [cols, rows] of [
+    [100, 28],
+    [56, 15],
+  ] as const) {
+    test(`la commande annoncée se lit en ${cols} × ${rows} sans chasser les choix`, () => {
+      const state = initialViewState();
+      state.unlocked = true;
+      const modal = requestModal({
+        id: '8b59a686',
+        kind: 'item',
+        target: 'github',
+        reason: 'z'.repeat(300),
+        requester: 'mcp',
+        tool: 'hush_exec',
+        command: `curl https://exemple.test/${'a'.repeat(900)}`,
+        created_at: now,
+        expires_at: now + 600_000,
+        status: 'pending',
+        decided_at: null,
+        digest: 'd',
+        token: null,
+        matches: 1,
+        sensitive: [],
+      });
+      state.modal = modal;
+      const text = stripAnsi(renderView(state, cols, rows));
+      for (const part of ['Annonce', 'curl', 'Raison', '…', 'Durée', 'Usages', 'accorder', 'plus tard', '╰']) {
+        expect(text).toContain(part);
+      }
+      if (rows > 20) expect(text).toContain('non vérifiée');
+
+      // Avec l'avertissement en plus, la commande reste et les choix aussi.
+      state.modal = requestModal({ ...modal.request, kind: 'tag', target: 'ci', matches: 3, sensitive: ['ssh'] });
+      const warned = stripAnsi(renderView(state, cols, rows));
+      for (const part of ['Annonce', 'curl', '⚠', 'Durée', 'accorder']) expect(warned).toContain(part);
+    });
+  }
+
   test('verrouillé, un formulaire résiduel n’est pas dessiné', () => {
     const state = unlockedState({
       unlocked: false,

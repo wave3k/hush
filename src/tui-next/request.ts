@@ -8,7 +8,7 @@
  * l'avertissement ne tient pas en entier à l'écran.
  */
 import { t } from '../i18n.ts';
-import type { AccessRequest } from '../requests.ts';
+import { describeClaim, type AccessRequest } from '../requests.ts';
 import { safeText } from '../text.ts';
 import { truncate, width, wrap } from '../tui/canvas.ts';
 import {
@@ -107,7 +107,22 @@ export function sheet(view: RequestView, cols: number, rows: number, now = Date.
   ];
 
   // Tout ce qui compte est réservé ; la raison de l'agent prend ce qui reste.
-  const fixed = 2 /* cadre */ + 1 /* tête */ + 3 /* De, Veut, Valeur */ + warningLines.length + 1 /* choix */ + 1 /* touches */ + (view.error ? 1 : 0);
+  const base = 2 /* cadre */ + 1 /* tête */ + 3 /* De, Veut, Valeur */ + warningLines.length + 1 /* choix */ + 1 /* touches */ + (view.error ? 1 : 0);
+
+  // L'usage annoncé passe avant la raison : c'est lui qui dit où ira le secret.
+  // Il se réduit sur un petit écran, sans jamais faire déborder l'avertissement.
+  const claim = describeClaim(request);
+  const claimLines: Line[] = [];
+  if (claim) {
+    const all = wrap(safeText(claim), value);
+    const max = Math.max(1, Math.min(4, rows - base - 2 /* mise en garde, raison */));
+    const cut = all.length > max;
+    const kept = cut ? [...all.slice(0, max - 1), all.slice(max - 1).join(' ')] : all;
+    claimLines.push(...kept.map((line, i) => field(i === 0 ? t('Annonce') : '', line, cut && i === kept.length - 1 ? 'amber' : 'bright')));
+    claimLines.push(field('', t('non vérifiée : l’accès ne s’y limite pas'), 'dim'));
+  }
+  const fixed = base + claimLines.length;
+
   const reason = wrap(`« ${safeText(request.reason || t('(aucune raison donnée)'))} »`, value);
   const room = Math.max(1, Math.min(4, rows - fixed));
   const shown = reason.length > room ? reason.slice(0, Math.max(0, room - 1)) : reason;
@@ -123,6 +138,7 @@ export function sheet(view: RequestView, cols: number, rows: number, now = Date.
     ...(air > 0 ? [blank] : []),
     field(t('De'), safeText(request.requester), 'bright'),
     field(t('Veut'), target, 'bright'),
+    ...claimLines,
     ...said,
     // La valeur n'est jamais ici : une barre pleine, de longueur fixe.
     [{ text: t('Valeur').padEnd(LABEL), tone: 'dim' }, { text: ' '.repeat(Math.min(20, value)), tone: 'border', bar: true }],

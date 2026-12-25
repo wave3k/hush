@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createConnection } from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 import { HushError } from '../errors.ts';
-import type { Op, Reply, Request } from './protocol.ts';
+import type { Reply, Request } from './protocol.ts';
 
 /** Aucun démon n'écoute (socket absent ou refusé) : un état, pas une panne. */
 export class NoDaemonError extends HushError {}
@@ -18,7 +18,7 @@ export const socketPath = (home: string): string => join(home, 'session.sock');
 const TIMEOUT_MS = 1500;
 
 /** Le déverrouillage dérive la clé (Argon2id) : il lui faut plus qu'un aller-retour. */
-const timeoutFor = (op: Op): number => (op.op === 'unlock' ? 15_000 : TIMEOUT_MS);
+const timeoutFor = (op: Request): number => (op.op === 'unlock' || op.password ? 15_000 : TIMEOUT_MS);
 
 /**
  * Une requête = une connexion. C'est simple, ça évite les états partagés,

@@ -50,6 +50,33 @@ from modifying the rows of the file.
 - **Replacing the entire file** with an older copy, consistent with its own seal.
 - **Availability**: it can corrupt or delete the file. Backups (`hush backup`)
   are the answer.
+- **The program itself.** A process of your account can replace a `hush` binary
+  installed in your home directory, or shadow any install with a shell alias, a
+  function or an earlier entry in `PATH`. The next time you type your master
+  password, it has it, and with it the whole vault. Nothing inside Hush can
+  prevent this. If you keep a single account, install the binary where only root
+  can write (`sudo install -m 0755 … /usr/local/bin/hush`; `install.sh` falls
+  back to `~/.local/bin` without root): this stops the replacement of the file,
+  not aliases or `PATH` changes. The boundary that holds is the
+  [dedicated account](#deploying-so-that-the-boundary-is-real).
+
+### What an agent gets from a shell you unlocked
+
+`eval "$(hush unlock)"` puts the session token in `HUSH_SESSION`. Every program
+started from that shell inherits it, an agent included: it reads, edits and
+removes every secret without a password, until `hush lock` or auto-lock. So do
+not start an agent from an unlocked shell. `hush mcp` warns when it finds the
+variable in its environment.
+
+Such a session cannot create or rotate a token, nor approve an access request,
+without the master password: an agent cannot turn it into an access that survives
+the lock by approving itself. This does not take back what it can already read.
+
+### What approving a request gives
+
+An approval creates a token for the secret or the tag. It is not tied to the tool
+or the command the agent announced, and `hush_exec` masks the value in the output
+on a best-effort basis only. Treat an approval as giving the agent the secret.
 
 ### Out of Hush's reach
 
@@ -118,7 +145,8 @@ hush doctor --fix-permissions
 - The socket is `0600`: only your account and root can connect to it. Bun does
   not expose `SO_PEERCRED`, so the peer's UID is not checked on top of that.
 - A process of your account that steals the session token (the `HUSH_SESSION`
-  variable of a shell) uses it as you until `hush lock`.
+  variable of a shell) reads and changes secrets as you until `hush lock`.
+  Creating or rotating tokens and approving requests still need the password.
 
 ## Brute-forcing the master password
 

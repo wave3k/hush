@@ -9,6 +9,7 @@ import { LocalBackend, type McpBackend } from './mcpBackend.ts';
 import {
   describeTarget,
   statusLabel,
+  type RequestInput,
   type RequestKind,
   type RequestStatus,
 } from './requests.ts';
@@ -60,11 +61,15 @@ export function execAllowed(env: NodeJS.ProcessEnv = process.env): { enabled: bo
   return { enabled: true, reason: t('serveur local') };
 }
 
+type Claim = Pick<RequestInput, 'tool' | 'command'>;
+
 interface OwnRequest {
   id: string;
   kind: RequestKind;
   target: string;
   reason: string;
+  /** Usage annoncé à l'humain (outil et commande), pour ne pas le confondre avec un autre. */
+  usage: string;
   status: RequestStatus;
   /** Jeton accordé, en mémoire seulement. */
   token: string | null;
@@ -211,10 +216,15 @@ export class HushMcp {
     }
   }
 
-  private async request(kind: RequestKind, target: string, reason: string): Promise<OwnRequest> {
+  private async request(kind: RequestKind, target: string, reason: string, claim: Claim = {}): Promise<OwnRequest> {
+    // Un autre usage annoncé fait une autre demande : l'humain doit voir la commande en cours.
+    const usage = JSON.stringify([claim.tool ?? '', claim.command ?? []]);
     const existing = [...this.requests.values()].find(
       (request) =>
-        request.status === 'pending' && request.kind === kind && nameKey(request.target) === nameKey(target),
+        request.status === 'pending' &&
+        request.kind === kind &&
+        nameKey(request.target) === nameKey(target) &&
+        (!claim.tool || request.usage === usage),
     );
     if (existing) return existing;
     const pending = [...this.requests.values()].filter((request) => request.status === 'pending').length;
@@ -222,8 +232,8 @@ export class HushMcp {
       throw new HushError(t("{max_pending} demandes déjà en attente : attends la décision de l'humain", { max_pending: MAX_PENDING }));
     }
 
-    const id = await this.backend.createRequest({ kind, target, reason, requester: this.requester }, this.keys.publicRaw);
-    const request: OwnRequest = { id, kind, target, reason, status: 'pending', token: null, createdAt: Date.now() };
+    const id = await this.backend.createRequest({ kind, target, reason, requester: this.requester, ...claim }, this.keys.publicRaw);
+    const request: OwnRequest = { id, kind, target, reason, usage, status: 'pending', token: null, createdAt: Date.now() };
     this.requests.set(id, request);
     return request;
   }
@@ -299,9 +309,11 @@ export class HushMcp {
   private async status(): Promise<ToolResult> {
     await this.refresh();
     const pending = [...this.requests.values()].filter((r) => r.status === 'pending').length;
+    const warning = sessionWarning();
     return text(
       JSON.stringify(
         {
+          ...(warning ? { warning } : {}),
           vault: this.backend.label,
           mode: this.envToken ? t('jeton (HUSH_TOKEN)') : t('demandes approuvées par l’humain'),
           active_grants: (await this.activeTokens()).length,
@@ -343,7 +355,7 @@ export class HushMcp {
    * Le secret, ou le résultat à rendre à l'agent : accès direct, sinon une
    * demande à l'humain (et l'attente de sa décision).
    */
-  private async acquire(name: string, reason: string, waitSeconds: number): Promise<ItemFull | ToolResult> {
+  private async acquire(name: string, reason: string, waitSeconds: number, claim: Claim): Promise<ItemFull | ToolResult> {
     await this.refresh();
     const direct = await this.read(name);
     if (direct) return direct;
@@ -356,7 +368,7 @@ export class HushMcp {
       );
     }
 
-    const request = await this.request('item', name, reason);
+    const request = await this.request('item', name, reason, claim);
     await this.wait(request, waitSeconds);
     if (request.status !== 'approved') return this.outcome(request, () => text(''));
     const item = await this.read(name);
@@ -368,7 +380,7 @@ export class HushMcp {
     if (!name) return text(t('paramètre « name » requis'), true);
     const reason = typeof args.reason === 'string' ? args.reason : '';
 
-    const got = await this.acquire(name, reason, clampWait(args.wait_seconds, DEFAULT_WAIT_SECONDS));
+    const got = await this.acquire(name, reason, clampWait(args.wait_seconds, DEFAULT_WAIT_SECONDS), { tool: 'hush_get_secret' });
     if ('content' in got) return got;
     return text(JSON.stringify(secretView(got), null, 2));
   }
@@ -403,7 +415,10 @@ export class HushMcp {
     const reason = typeof args.reason === 'string' ? args.reason : '';
     const timeout = Math.max(1, Math.min(MAX_EXEC_SECONDS, typeof args.timeout_seconds === 'number' ? Math.floor(args.timeout_seconds) : DEFAULT_EXEC_SECONDS));
 
-    const got = await this.acquire(item, reason, clampWait(args.wait_seconds, DEFAULT_WAIT_SECONDS));
+    const got = await this.acquire(item, reason, clampWait(args.wait_seconds, DEFAULT_WAIT_SECONDS), {
+      tool: 'hush_exec',
+      command: command as string[],
+    });
     if ('content' in got) return got;
 
     const run = await runCaptured({ command: command as string[], value: got.value, envName, timeoutMs: timeout * 1000 });
@@ -576,12 +591,20 @@ export async function* boundedLines(stream: AsyncIterable<Buffer | string>, max 
   if (buffer.trim() && !skipping) yield buffer;
 }
 
+/** Le shell qui a lancé l'agent était déverrouillé : l'agent hérite de la session. */
+const sessionWarning = (): string | null =>
+  envVar('SESSION')
+    ? t('HUSH_SESSION est dans l’environnement de ce serveur MCP : l’agent qui l’a lancé en hérite probablement et peut lire tout le coffre. Lance « hush lock », puis démarre l’agent depuis un shell non déverrouillé.')
+    : null;
+
 /** Boucle stdio : une ligne JSON par message, réponses dans l'ordre où elles sont prêtes. */
 export async function runMcp(source: string | McpBackend): Promise<void> {
   const server = new HushMcp(source);
   const inflight = new Set<Promise<void>>();
 
   const send = (value: object) => process.stdout.write(`${JSON.stringify(value)}\n`);
+  const warning = sessionWarning();
+  if (warning) process.stderr.write(`hush mcp : ${warning}\n`);
 
   for await (const line of boundedLines(process.stdin)) {
     if (line === null) {

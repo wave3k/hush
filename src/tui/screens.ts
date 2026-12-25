@@ -2,6 +2,7 @@
 import { displayActor } from '../audit.ts';
 import { t } from '../i18n.ts';
 import { doctorLines } from '../doctor.ts';
+import { describeClaim } from '../requests.ts';
 import type { AuditOutcome } from '../audit.ts';
 import { formatDate, relativeTime } from '../output.ts';
 import {
@@ -3097,7 +3098,11 @@ function drawRequest(cv: Canvas, modal: Extract<Modal, { kind: 'request' }>): vo
   const lines = wrap(request.reason || t('(aucune raison donnée)'), 49);
   const warning = requestWarning(request);
   const warn = warning !== null;
-  const box = modalBox(cv, 66, 12 + Math.min(lines.length, 7) + (warn ? 1 : 0) + (request.matches === 0 ? 1 : 0));
+  // L'usage annoncé passe avant la raison : c'est lui qui dit où ira le secret.
+  const claim = describeClaim(request);
+  const claimed = claim ? wrap(claim, 49) : [];
+  const claimRows = claim ? Math.min(claimed.length, 4) + 1 /* mise en garde */ : 0;
+  const box = modalBox(cv, 66, 12 + claimRows + Math.min(lines.length, 7) + (warn ? 1 : 0) + (request.matches === 0 ? 1 : 0));
   modalTitle(cv, box, `${t('demande d’accès')} · ${request.id}`, C.amber);
   const x = box.x + 3;
   let y = box.y + 2;
@@ -3111,11 +3116,25 @@ function drawRequest(cv: Canvas, modal: Extract<Modal, { kind: 'request' }>): vo
   const content = Math.max(1, modalRows(box));
   const top = 2 + (request.matches === 0 ? 1 : 0);
   const bottom = (oneRow ? 1 : 2) + (warn ? 1 : 0) + (modal.error ? 1 : 0);
-  const room = Math.max(1, content - top - bottom);
+  const free = content - top - bottom;
+  // Sur un petit écran, l'annonce cède d'abord sa mise en garde, puis garde une ligne.
+  const noted = claim !== '' && free >= 3;
+  const commandRows = claim ? Math.max(1, Math.min(claimed.length, 4, free - (noted ? 1 : 0) - 1)) : 0;
+  const command = claimed.slice(0, commandRows);
+  // Coupée : la dernière ligne finit par « … » et passe en ambre.
+  const commandCut = claimed.length > commandRows;
+  if (commandCut) command[commandRows - 1] = truncate(claimed.slice(commandRows - 1).join(' '), box.w - 17);
+  const claimUsed = command.length + (noted ? 1 : 0);
+  const room = Math.max(claim ? 0 : 1, free - claimUsed);
   const truncated = lines.length > room;
-  const reason = lines.slice(0, truncated ? Math.max(1, room - 1) : room);
-  const reasonRows = reason.length + (truncated ? 1 : 0);
-  const showDemande = content - top - bottom - reasonRows >= 1;
+  // Une seule ligne pour la raison : elle finit par « … » au lieu d'en prendre deux.
+  const reason =
+    truncated && room === 1
+      ? [truncate(lines.join(' '), box.w - 17)]
+      : lines.slice(0, truncated ? Math.max(0, room - 1) : room);
+  const moreShown = truncated && room > 1;
+  const reasonRows = reason.length + (moreShown ? 1 : 0);
+  const showDemande = free - claimUsed - reasonRows >= 1;
 
   const row = (label: string, value: string, fg = C.text) => {
     cv.put(x, y, padEnd(label, 11), style(C.dim, C.bgModal));
@@ -3144,12 +3163,25 @@ function drawRequest(cv: Canvas, modal: Extract<Modal, { kind: 'request' }>): vo
     );
   }
 
-  cv.put(x, y, t('Raison'), style(C.dim, C.bgModal));
+  if (claim) {
+    cv.put(x, y, t('Annonce'), style(C.dim, C.bgModal));
+    command.forEach((line, i) => {
+      const cut = commandCut && i === command.length - 1;
+      cv.put(x + 12, y, truncate(line, box.w - 17), style(cut ? C.amber : C.bright, C.bgModal));
+      y += 1;
+    });
+    if (noted) {
+      cv.put(x + 12, y, truncate(t('non vérifiée : l’accès ne s’y limite pas'), box.w - 17), style(C.dim, C.bgModal));
+      y += 1;
+    }
+  }
+
+  if (reason.length) cv.put(x, y, t('Raison'), style(C.dim, C.bgModal));
   for (const line of reason) {
     cv.put(x + 12, y, truncate(line, box.w - 17), style(C.text, C.bgModal));
     y += 1;
   }
-  if (truncated) {
+  if (moreShown) {
     cv.put(x + 12, y, t('… {n} de plus', { n: lines.length - reason.length }), style(C.amber, C.bgModal));
     y += 1;
   }

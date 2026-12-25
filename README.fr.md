@@ -150,6 +150,12 @@ eval "$(hush unlock)"     # une session en mémoire pour ce shell, façon ssh-ag
 eval "$(hush lock)"
 ```
 
+**Ne lance pas un agent depuis un shell déverrouillé.** La session vit dans la
+variable d'environnement `HUSH_SESSION`, dont hérite tout programme lancé depuis
+ce shell : l'agent pourrait lire tous les secrets, sans mot de passe. Créer ou
+renouveler un jeton et approuver une demande y redemandent quand même le mot de
+passe maître.
+
 Note la clé de secours et garde-la **hors** de la machine qui porte le coffre. Pour
 un coffre jetable le temps d'essayer, définis `HUSH_HOME=/tmp/hush-test`.
 
@@ -177,8 +183,14 @@ claude mcp add hush -- hush mcp
 ```
 
 Le serveur propose d'abord `hush_exec`, qui lance une commande avec le secret sans
-jamais rendre la valeur à l'agent, puis `hush_get_secret` pour les cas où l'agent
-doit la lire.
+rendre la valeur à l'agent, puis `hush_get_secret` pour les cas où l'agent doit la
+lire.
+
+**Approuver `hush_exec` revient à donner le secret à l'agent.** La valeur est
+masquée dans la sortie au mieux : une commande qui la transforme la laisse passer.
+La demande d'accès montre la commande que l'agent a annoncée ; lis-la, mais elle
+n'est pas imposée, puisque l'accès accordé est un jeton sur le secret et non sur
+cette commande. N'accorde que ce que tu accepterais de laisser lire à l'agent.
 
 Avec un coffre sur un serveur comme coffre par défaut (`hush use vps`), `hush mcp`
 tourne quand même sur ton PC et lit ce coffre par SSH. Les demandes d'accès de
@@ -222,9 +234,10 @@ modification du fichier faite hors de Hush (sceau d'intégrité) ; le journal d'
 **Non protégé :** un hôte compromis pendant qu'une session est ouverte ; **un agent
 qui tourne sous ton propre compte peut écrire le fichier du coffre** (il n'obtient
 toujours aucun secret hors de sa portée, mais fais-le tourner sous un autre compte
-pour une vraie frontière) ; ce qu'un agent a reçu, tant que l'accès dure ; un mot
-de passe maître faible ; le presse-papiers, les journaux du shell et les captures
-d'écran.
+pour une vraie frontière) ; ce qu'un agent a reçu, tant que l'accès dure ; un
+agent lancé depuis un shell déverrouillé ; un agent de ton compte qui remplace le
+programme `hush` ou le masque pour capter ton mot de passe ; un mot de passe
+maître faible ; le presse-papiers, les journaux du shell et les captures d'écran.
 
 La liste complète, avec ce que chaque limite signifie en pratique, est dans
 [THREAT-MODEL.md](THREAT-MODEL.md). Pour signaler une faille, suis

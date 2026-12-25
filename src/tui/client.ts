@@ -82,8 +82,12 @@ export class TuiClient {
    */
   private autoLockSeconds: number;
   private lastActivity = Date.now();
-  /** Jeton de session du démon local : gardé en mémoire, jamais écrit. */
-  private session: string | null = envVar(t('SESSION')) || null;
+  /**
+   * Jeton de session du démon local : gardé en mémoire, jamais écrit. La TUI
+   * n'hérite pas de HUSH_SESSION : elle approuve et crée des jetons, ce qui
+   * demande une session ouverte ici avec le mot de passe.
+   */
+  private session: string | null = null;
   config: Config;
   contextName: string;
   remoteEntry: ContextEntry | null;
@@ -230,7 +234,7 @@ export class TuiClient {
     }
 
     await ensureBroker(this.home);
-    const status = await call<StatusPayload>(this.home, { op: 'unlock', password });
+    const status = await call<StatusPayload>(this.home, { op: 'unlock', password, grant: true });
     this.session = status.session ?? null;
     return { ...status, session: undefined };
   }
@@ -264,7 +268,7 @@ export class TuiClient {
     this.reloadConfig();
 
     await ensureBroker(this.home);
-    const status = await call<StatusPayload>(this.home, { op: 'unlock', password });
+    const status = await call<StatusPayload>(this.home, { op: 'unlock', password, grant: true });
     this.session = status.session ?? null;
 
     return { words: result.recoveryWords, fingerprint: fingerprint(result.vaultId) };
