@@ -88,6 +88,23 @@ describe('session', () => {
     expect(status.unlocked).toBe(false);
   });
 
+  test('relire les demandes en boucle ne repousse pas l’auto-lock', async () => {
+    process.env.HUSH_AUTO_LOCK = '1';
+    const home = await tempVault();
+    await ensureBroker(home);
+    const { session } = await call<StatusPayload>(home, { op: 'unlock', password: PASSWORD });
+
+    // Ce que fait une TUI ouverte et laissée seule.
+    const deadline = Date.now() + 8000;
+    let locked = false;
+    while (!locked && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await tryCall(home, { session, op: 'requests', pendingOnly: true });
+      locked = !(await call<StatusPayload>(home, { op: 'status' })).unlocked;
+    }
+    expect(locked).toBe(true);
+  });
+
   test("l'auto-lock efface la clé après inactivité", async () => {
     process.env.HUSH_AUTO_LOCK = '1';
     const home = await tempVault();

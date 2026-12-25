@@ -164,7 +164,8 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
       state.settings.autoLockMinutes = Math.round(status.auto_lock_seconds / 60);
       if (status.items !== null && !state.loading && status.items !== state.items.length) await loadItems();
 
-      const pending = await client.requests(true);
+      // Zéro annoncé : rien à relire. Un coffre distant n'annonce rien (null).
+      const pending = status.pending_requests === 0 ? [] : await client.requests(true);
       if (mine !== session) return;
       const open = state.request;
       if (open) {

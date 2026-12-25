@@ -5,6 +5,8 @@
  * laisse passer les accents.
  */
 
+import { StringDecoder } from 'node:string_decoder';
+
 const CTRL_NAMES: Record<number, string> = {
   0: 'ctrl+space',
   1: 'ctrl+a',
@@ -243,4 +245,56 @@ export function parseInput(input: Buffer | string): ParsedInput[] {
   }
 
   return out;
+}
+
+/** Collage encadré : le terminal balise le texte collé, qui n'est alors pas une suite de touches. */
+export const PASTE_ON = '\x1b[?2004h';
+export const PASTE_OFF = '\x1b[?2004l';
+const PASTE_START = '\x1b[200~';
+const PASTE_END = '\x1b[201~';
+/** Au-delà, la balise de fin ne viendra plus : ne pas avaler le clavier à jamais. */
+const PASTE_LIMIT = 4 * 1024 * 1024;
+
+export type InputChunk = { kind: 'keys' | 'paste'; text: string };
+
+/** Sépare frappe et collage dans un flux découpé n'importe où par le terminal. */
+export function pasteSplitter(): (chunk: Buffer | string) => InputChunk[] {
+  const decoder = new StringDecoder('utf8');
+  let pasted: string | null = null;
+  let held = '';
+
+  return (chunk) => {
+    const out: InputChunk[] = [];
+    let text = held + (typeof chunk === 'string' ? chunk : decoder.write(chunk));
+    held = '';
+
+    while (text) {
+      if (pasted === null) {
+        const start = text.indexOf(PASTE_START);
+        if (start === -1) {
+          // Balise coupée en fin de paquet : on attend la suite.
+          const cut = ['\x1b[200', '\x1b[20'].find((part) => text.endsWith(part));
+          if (cut) held = cut;
+          const keys = cut ? text.slice(0, -cut.length) : text;
+          if (keys) out.push({ kind: 'keys', text: keys });
+          break;
+        }
+        if (start > 0) out.push({ kind: 'keys', text: text.slice(0, start) });
+        pasted = '';
+        text = text.slice(start + PASTE_START.length);
+      } else {
+        // La balise de fin peut être à cheval sur deux paquets.
+        const all: string = pasted + text;
+        const end = all.indexOf(PASTE_END, Math.max(0, pasted.length - PASTE_END.length));
+        if (end === -1) {
+          pasted = all.length > PASTE_LIMIT ? null : all;
+          break;
+        }
+        out.push({ kind: 'paste', text: all.slice(0, end) });
+        pasted = null;
+        text = all.slice(end + PASTE_END.length);
+      }
+    }
+    return out;
+  };
 }

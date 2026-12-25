@@ -273,7 +273,11 @@ export async function startBroker(home: string): Promise<void> {
 
         default: {
           const actor = sessionActor(session!);
-          if (isAdminDataOp(op)) return { ok: true, data: await executeAdminOp(touch(), op, actor) };
+          // Les TUI relisent les demandes toutes seules, et n'importe quel agent
+          // peut en déposer : cette lecture ne repousse pas l'auto-lock.
+          if (isAdminDataOp(op)) {
+            return { ok: true, data: await executeAdminOp(op.op === 'requests' ? ctx! : touch(), op, actor) };
+          }
           if (isDataOp(op)) return { ok: true, data: await executeOp(touch(), op, actor) };
           throw new HushError(t('opération inconnue'));
         }

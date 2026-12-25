@@ -14,7 +14,7 @@ import { TuiClient } from './client.ts';
 import { ClipboardGuard, clipboardClearSeconds } from '../clipboard.ts';
 import { loadConfig, savePreferences } from '../config.ts';
 import type { Zone } from './canvas.ts';
-import { isPrintable, parseInput, type RawMouse } from './keys.ts';
+import { isPrintable, parseInput, PASTE_OFF, PASTE_ON, pasteSplitter, type RawMouse } from './keys.ts';
 import { safeText } from '../text.ts';
 import {
   listWindow,
@@ -85,7 +85,7 @@ function shortenPath(file: string, max: number): string {
 }
 
 export const TERMINAL_RESTORE =
-  '\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[0m\x1b[2J\x1b[H\x1b[?1049l';
+  `${PASTE_OFF}\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[0m\x1b[2J\x1b[H\x1b[?1049l`;
 
 export { copyToClipboard } from '../clipboard.ts';
 
@@ -144,14 +144,21 @@ export class TuiApp {
     // Les touches sont écoutées tout de suite : pendant la dérivation Argon2id
     // (qui peut prendre une seconde), elles sont mises en attente au lieu
     // d'être perdues.
+    const split = pasteSplitter();
     this.onData = (chunk: Buffer) => {
-      const events = parseInput(chunk);
-      if (!this.ready) {
-        for (const event of events) if (event.kind === 'key') this.pendingKeys.push(event.value);
-        return;
+      for (const part of split(chunk)) {
+        if (part.kind === 'paste') {
+          if (this.ready) this.handlePaste(part.text);
+          continue;
+        }
+        const events = parseInput(part.text);
+        if (!this.ready) {
+          for (const event of events) if (event.kind === 'key') this.pendingKeys.push(event.value);
+          continue;
+        }
+        this.dispatchInput(events);
       }
-      this.dispatchInput(events);
-      this.render();
+      if (this.ready) this.render();
     };
     this.onResize = () => {
       if (this.ready) this.render();
@@ -227,7 +234,7 @@ export class TuiApp {
   private enterTerminal(): void {
     // ?1049h plein écran, ?25l curseur caché, ?1000h clics, ?1003h survol,
     // ?1006h coordonnées SGR (le bit 32 dit « mouvement », pas « modificateur »).
-    process.stdout.write('\x1b[?1049h\x1b[?25l\x1b[2J\x1b[?1000h\x1b[?1003h\x1b[?1006h');
+    process.stdout.write(`\x1b[?1049h\x1b[?25l\x1b[2J\x1b[?1000h\x1b[?1003h\x1b[?1006h${PASTE_ON}`);
     process.stdin.setRawMode(true);
     process.stdin.resume();
   }
@@ -1129,6 +1136,71 @@ export class TuiApp {
     };
   }
 
+  /**
+   * Texte collé : jamais des touches. Un saut de ligne n'y vaut pas « Entrée »,
+   * et hors d'un champ de saisie le collage est ignoré.
+   */
+  private handlePaste(raw: string): void {
+    const { cols, rows } = terminalSize();
+    if (this.state.quit || cols < MIN_COLS || rows < MIN_ROWS) return;
+    const text = raw.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+    if (!text || !this.acceptsText()) return;
+
+    const modal = this.state.modal;
+    // Seule la valeur d'un secret garde ses sauts de ligne (clé SSH, fichier .env).
+    if (modal?.kind === 'form' && modal.focus === 2) {
+      modal.fields.value += text;
+      modal.error = undefined;
+      return;
+    }
+    for (const char of text.replace(/[\n\t]+/g, ' ')) if (isPrintable(char)) this.handleKey(char);
+  }
+
+  /** Un champ de saisie a-t-il le curseur ? Partout ailleurs une lettre est un raccourci. */
+  private acceptsText(): boolean {
+    const modal = this.state.modal;
+    if (modal) {
+      // Le premier caractère la refermerait, les suivants iraient ailleurs.
+      if (this.staleModal(modal)) return false;
+      switch (modal.kind) {
+        case 'unlock':
+        case 'passwd':
+        case 'recovery-key':
+        case 'init':
+        case 'rename':
+          return true;
+        case 'form':
+          return modal.focus !== 1;
+        case 'token-create':
+          return modal.focus < 3;
+        case 'recover':
+          return modal.focus < 3;
+        case 'doctor':
+          return !modal.report;
+        case 'connect':
+          return modal.step !== 'fingerprint';
+        default:
+          return false;
+      }
+    }
+    if (this.state.screen === 'onboarding') {
+      const setup = this.state.setup;
+      return setup.step === 'create' || (setup.step === 'connect' && setup.connectStep !== 'fingerprint');
+    }
+    return this.state.screen === 'main' && this.state.unlocked && this.state.filtering;
+  }
+
+  private staleModal(modal: Modal): boolean {
+    const homeConnect = this.state.screen === 'home' && modal.kind === 'connect';
+    return (
+      !this.state.unlocked &&
+      this.state.screen !== 'onboarding' &&
+      !homeConnect &&
+      modal.kind !== 'rename' &&
+      modal.kind !== 'unlock'
+    );
+  }
+
   private handleKey(key: string): void {
     if (this.state.quit) return;
     if (key === 'ctrl+c') {
@@ -1154,14 +1226,7 @@ export class TuiApp {
     if (this.state.modal) {
       // Une modale résiduelle alors que le coffre est verrouillé (état
       // incohérent) est d'abord vidée : aucune touche ne doit y entrer.
-      const homeConnect = this.state.screen === 'home' && this.state.modal.kind === 'connect';
-      const staleSecret =
-        !this.state.unlocked &&
-        this.state.screen !== 'onboarding' &&
-        !homeConnect &&
-        this.state.modal.kind !== 'rename' &&
-        this.state.modal.kind !== 'unlock';
-      if (staleSecret) {
+      if (this.staleModal(this.state.modal)) {
         closeModal(this.state);
         this.openUnlock();
         return;

@@ -540,12 +540,14 @@ export class TuiClient {
     const entry = this.remoteEntry;
     if (!entry) throw new HushError(t('aucun contexte distant'));
 
-    // status ne compte pas comme activité : la TUI l'interroge toute seule.
-    if ((op as { op?: string }).op !== 'status') {
+    // status et les demandes ne comptent pas comme activité : la TUI les
+    // interroge toute seule.
+    const name = (op as { op?: string }).op;
+    if (name !== 'status') {
       // Expiré : la requête part sans mot de passe, le serveur répond
       // « mot de passe requis » et la TUI rouvre la modale de déverrouillage.
       this.expireRemotePassword();
-      this.lastActivity = Date.now();
+      if (name !== 'requests') this.lastActivity = Date.now();
     }
 
     const reply = await rpcTo(hostOf(entry.target), {
