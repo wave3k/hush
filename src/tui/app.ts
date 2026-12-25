@@ -1283,7 +1283,9 @@ export class TuiApp {
     // donc y répondre partout. Avant, `t`/`c`/`p`/`a`/`s` n'étaient câblés que
     // depuis la liste principale — depuis le détail ou le journal, l'onglet
     // restait affiché et cliquable mais la touche ne faisait rien.
-    if (this.openTabForKey(key)) return;
+    // Sauf pendant une recherche : « a » ou « t » font alors partie du texte.
+    const searching = this.state.screen === 'main' && this.state.filtering;
+    if (!searching && this.openTabForKey(key)) return;
 
     switch (this.state.screen) {
       case 'main':
