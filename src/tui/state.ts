@@ -176,6 +176,31 @@ export type Modal =
       error?: string;
     };
 
+/**
+ * Une modale qui agit avec la session n'a rien à faire sur un coffre
+ * verrouillé. Celles qui demandent leur propre secret, ou ne touchent pas au
+ * contenu du coffre, s'ouvrent justement dans cet état : elles sont dessinées
+ * et reçoivent la frappe. Tout nouveau genre de modale en a besoin par défaut.
+ */
+export function needsSession(modal: Modal): boolean {
+  switch (modal.kind) {
+    case 'unlock':
+    case 'recover':
+    case 'recovery':
+    case 'recovery-key':
+    case 'passwd':
+    case 'doctor':
+    case 'connect':
+    case 'init':
+    case 'rename':
+      return false;
+    case 'confirm':
+      return modal.action.kind !== 'disconnect' && modal.action.kind !== 'reseal';
+    default:
+      return true;
+  }
+}
+
 export interface Toast {
   text: string;
   kind: 'ok' | 'err' | 'info';

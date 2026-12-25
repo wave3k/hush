@@ -35,6 +35,7 @@ import {
   GRANT_TTL_CHOICES,
   GRANT_USES_CHOICES,
   formatClipboard,
+  needsSession,
   remaining,
   tokenScope,
   visibleItems,
@@ -294,8 +295,7 @@ export function renderLayout(state: ViewState, cols: number, rows: number): Layo
 
   // Une modale porteuse de secret ne survit pas au verrouillage : même si
   // l'état est incohérent, elle n'est pas dessinée et le panneau la remplace.
-  const hiddenSecretModal =
-    !state.unlocked && state.modal !== null && state.modal.kind !== 'unlock' && state.modal.kind !== 'rename';
+  const hiddenSecretModal = !state.unlocked && state.modal !== null && needsSession(state.modal);
   const lockedPanel =
     !state.unlocked && DATA_SCREENS.has(state.screen) && (state.modal === null || hiddenSecretModal);
   if (lockedPanel) drawLockedPanel(cv, state);

@@ -49,6 +49,7 @@ import {
   initialSetup,
   initialViewState,
   nextAutoLock,
+  needsSession,
   onlyDeleted,
   parseTags,
   visibleItems,
@@ -1191,14 +1192,7 @@ export class TuiApp {
   }
 
   private staleModal(modal: Modal): boolean {
-    const homeConnect = this.state.screen === 'home' && modal.kind === 'connect';
-    return (
-      !this.state.unlocked &&
-      this.state.screen !== 'onboarding' &&
-      !homeConnect &&
-      modal.kind !== 'rename' &&
-      modal.kind !== 'unlock'
-    );
+    return !this.state.unlocked && this.state.screen !== 'onboarding' && needsSession(modal);
   }
 
   private handleKey(key: string): void {
@@ -2704,7 +2698,9 @@ export class TuiApp {
           modal.next = '';
           modal.confirm = '';
           if (words) {
-            this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne') };
+            // Un coffre provisoire change de clé maîtresse, ce qui ferme la session
+            // du démon : les mots doivent survivre à ce verrouillage.
+            this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne'), keep: true };
           } else {
             this.state.modal = null;
             this.toast(t('coffre récupéré — nouveau mot de passe en place'), 'ok');

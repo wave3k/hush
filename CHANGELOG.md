@@ -63,6 +63,10 @@ replace the secrets at their source.
   until you confirm you wrote them down, and choosing a password is required at
   the first sign-in. If you did this with 0.2.3 or earlier, you have no known recovery key:
   run `hush recovery-key`.
+- TUI: on a locked vault, the recovery, password, recovery key and diagnostic
+  forms closed at the first key typed, as did the vault pairing, creation and
+  removal dialogs. The new recovery key shown after a recovery now stays on
+  screen until you close it.
 
 ## [0.2.3] — 2026-12-22
 
