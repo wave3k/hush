@@ -2550,7 +2550,7 @@ function cmdHelp(): void {
   ui.out();
   ui.out(`    hush mcp                         ${t('serveur MCP en stdio (ssh vps hush mcp à distance)')}`);
   ui.out(`    hush pending                     ${t('demandes d’accès en attente (requests : toutes)')}`);
-  ui.out(`    hush approve <id>                ${t('accorder (--ttl 10m, --uses 1|unlimited, --allow-sensitive)')}`);
+  ui.out(`    hush approve <id>                ${t('accorder (--ttl 10m, --uses 1|unlimited, --allow-sensitive, --yes)')}`);
   ui.out(`    hush deny <id>                   ${t('refuser')}`);
   ui.out();
   ui.out(`  ${ui.accent(t('Sauvegardes'))}`);

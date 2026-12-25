@@ -623,6 +623,10 @@ agent ──hush_get_secret(github, "déployer")──▶ hush mcp
 agent ◀──────────── valeur ──────────────────────┘
 ```
 
+`hush approve` affiche la demande et demande confirmation (`--yes` en script).
+L'accord est lié à ce qui a été lu : si la demande ou la clé du demandeur change
+entre-temps dans le fichier, il est refusé.
+
 - Une **approbation est un jeton d'agent** ordinaire, limité à ce qui est
   demandé (un secret, ou un tag) : périmètre, quota, expiration, destruction des
   clés et révocation (`hush token revoke`) viennent des jetons, et chaque usage

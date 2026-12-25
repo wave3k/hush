@@ -9,6 +9,45 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+## [0.2.4] — 2026-12-25
+
+A security release. Update every machine that uses the vault, the server and the
+paired ones alike: an older client can no longer approve access requests.
+
+**If a vault was created with `hush init --provisional` and 0.2.3 or earlier**,
+whoever installed it may have kept a copy that still gives them its master key,
+and `hush passwd` does not change that. Create a new vault (`hush init`) and
+replace the secrets at their source.
+
+### Security
+
+- Taking over a provisional vault only re-wrapped the master key, so the
+  installer, with a copy of the file, could read every secret added later.
+  Choosing the owner's password now creates a new master key, audit key and
+  recovery key.
+- A token that had used up its quota could be given new keys again after its
+  count was rewritten in the vault file. A token with a use quota no longer
+  receives any key after its creation: secrets added later under its tags are
+  not given to it. A count raised above the grant destroys the token.
+- An access request could be replaced in the file between the moment you read it
+  and your approval. The approval is now bound to the content and the
+  requester's key; `hush approve` shows the request and asks first (`--yes` in a
+  script).
+- Exporting then pruning the audit log could turn a tampered log into an intact
+  one, the archive was not compared with the entries, and a back-dated entry
+  could move the base point past entries that were kept.
+- Password attempts started together all passed the unlock delay.
+- The experimental TUI (`HUSH_TUI=next`) never auto-locked while open, and
+  reading access requests postponed the daemon's auto-lock.
+- Classic TUI: a pasted newline acted as Enter, so a multi-line key spilled into
+  other fields in clear and only its first line was saved. The secret value is
+  now masked while typing, and the mask no longer reveals its length.
+- `HUSH_NEW_PASSWORD` was passed to the commands run by `hush exec`.
+- `hush audit export` overwrote an existing file and kept its permissions. It now
+  needs `--force`, and writes `0600`.
+- A token could not be revoked while the vault was reported as tampered, and a
+  damaged token scope blocked the whole vault.
+
 ### Fixed
 
 - With a remote vault selected (`hush use`, or `--context`), `hush token …`,
