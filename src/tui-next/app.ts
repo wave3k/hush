@@ -503,7 +503,7 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
   });
   // Un mot de passe collé (gestionnaire de mots de passe) arrive en un bloc.
   renderer.keyInput.on('paste', (event) => {
-    if (paste(state, new TextDecoder().decode(event.bytes))) draw();
+    if (paste(state, new TextDecoder().decode(event.bytes), size())) draw();
   });
 
   const hit = (x: number, y: number): Zone | undefined => zones.find((zone) => zone.y === y && x >= zone.x && x < zone.x + zone.w);

@@ -29,6 +29,8 @@ identifiers, so existing vaults keep opening.
   config, a wrong recovery phrase, and several titles and labels of the classic
   TUI and of the diagnostics (#20, #37).
 - TUI next: confirmations accept `y` as well as `o`, and show `y` in English (#45).
+- TUI next: under the minimum terminal size, keys and pastes are ignored (only
+  lock and quit work), so nothing can be confirmed blind (#61).
 - Windows: unlocking no longer fails when another program, such as an antivirus,
   briefly holds the file that counts password attempts.
 
