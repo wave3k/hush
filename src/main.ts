@@ -1750,11 +1750,18 @@ async function cmdTokenList(flags: Record<string, FlagValue>): Promise<void> {
     return;
   }
 
+  // Un serveur plus ancien ne dit pas si les tags couvrent les secrets sensibles.
+  const scope = (token: (typeof tokens)[number]): string => {
+    const text = describeScope({ ...token, sensitiveOk: token.sensitive_ok !== false });
+    const unknown = token.sensitive_ok === undefined && token.tags.length > 0 && token.types.length === 0;
+    return unknown ? `${text} · ${t('secrets sensibles : inconnu (serveur à mettre à jour)')}` : text;
+  };
+
   ui.table(
     tokens.map((token) => [
       token.id.slice(0, 8),
       token.name,
-      describeScope({ ...token, sensitiveOk: token.sensitive_ok !== false }) || '—',
+      scope(token) || '—',
       ui.formatDate(token.expires_at),
       token.uses_left === null ? t('illimité') : String(token.uses_left),
       t(token.status),

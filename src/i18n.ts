@@ -1047,6 +1047,7 @@ export const EN: Record<string, string> = {
   "restaure-le avant de le modifier": "restore it before editing",
   "un item en corbeille ne se lit plus": "an item in the trash can no longer be read",
   "note les 24 mots, puis n": "write down the 24 words, then n",
+  "secrets sensibles : inconnu (serveur à mettre à jour)": "sensitive secrets: unknown (update the server)",
   " — voulais-tu dire --{option} ?": " — did you mean --{option}?",
   "option inconnue pour « {command} » : --{name}": "unknown option for “{command}”: --{name}",
   "argument en trop : « {arg} » (une option commence par deux tirets)": "unexpected argument: “{arg}” (an option starts with two dashes)",
