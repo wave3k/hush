@@ -9,6 +9,12 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+## [0.2.6] — 2026-12-26
+
+Hush now follows the chosen language everywhere, warns about a short master
+password, and fixes a rollback that could duplicate a name. If `HUSH_LANG` is set,
+it now decides the language of the terminal interfaces too.
+
 ### Changed
 
 - `HUSH_LANG` now wins over the language saved in the settings, in the terminal
