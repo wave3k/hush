@@ -235,7 +235,11 @@ describe('pages et fenêtres', () => {
     expect(state.modal?.kind).toBe('confirm');
     expect(handleKey(state, { name: 'o', sequence: 'o' }, size, now + 10)).toEqual({ kind: 'none' });
     expect(handleKey(state, { name: 'return', sequence: '\r' }, size, now + 5000)).toEqual({ kind: 'none' });
-    expect(handleKey(state, { name: 'o', sequence: 'o' }, size, now + CONFIRM_ARM_MS + 1)).toEqual({ kind: 'act', act: { type: 'trash', name: 'github' } });
+    const modal = state.modal;
+    for (const key of ['o', 'y']) {
+      state.modal = modal;
+      expect(handleKey(state, { name: key, sequence: key }, size, now + CONFIRM_ARM_MS + 1)).toEqual({ kind: 'act', act: { type: 'trash', name: 'github' } });
+    }
     expect(state.modal).toBeNull();
   });
 

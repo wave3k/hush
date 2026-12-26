@@ -9,7 +9,7 @@ import { HushError } from './errors.ts';
  */
 export function resolveId<T extends { id: string }>(entries: T[], query: string, what: string): T {
   const needle = query.trim();
-  if (!needle) throw new HushError(`identifiant de ${what} requis`);
+  if (!needle) throw new HushError(t('identifiant de {what} requis', { what }));
 
   const exact = entries.find((entry) => entry.id === needle);
   if (exact) return exact;

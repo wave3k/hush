@@ -121,7 +121,7 @@ export function contentKey(ctx: KeyCtx, stored: Pick<StoredItem, 'id' | 'keyWrap
 
 export function contentKeyById(ctx: VaultContext, itemId: string): Uint8Array {
   const stored = getStoredItem(ctx.db, itemId);
-  if (!stored) throw new HushError(`item ${itemId} introuvable`);
+  if (!stored) throw new HushError(t('item {id} introuvable', { id: itemId }));
   return contentKey(ctx, stored);
 }
 
@@ -163,7 +163,7 @@ export function openVersion(ctx: KeyCtx, entry: StoredVersion): ItemPayload {
         ? open(legacyItemKey(ctx, entry.itemId), entry.payload, AAD.item(entry.itemId))
         : open(historyKey(ctx, entry.itemId), entry.payload, AAD.version(entry.itemId, entry.version));
   } catch {
-    throw new HushError(`version ${entry.version} de l'item ${entry.itemId} illisible`);
+    throw new HushError(t('version {version} de l’item {id} illisible', { version: entry.version, id: entry.itemId }));
   }
   return JSON.parse(fromUtf8(raw)) as ItemPayload;
 }
@@ -390,7 +390,7 @@ function sealCurrent(ctx: VaultContext, stored: Pick<StoredItem, 'id' | 'keyWrap
 
 function storedOrThrow(ctx: VaultContext, id: string): StoredItem {
   const stored = getStoredItem(ctx.db, id);
-  if (!stored) throw new HushError(`item ${id} introuvable`);
+  if (!stored) throw new HushError(t('item {id} introuvable', { id }));
   return stored;
 }
 

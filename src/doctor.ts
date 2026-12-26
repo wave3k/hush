@@ -143,14 +143,14 @@ export function doctorLines(report: DoctorReport): DoctorLine[] {
       level: 'warn',
     });
   }
-  lines.push({ text: `tentatives ${report.unlock_limiter}`, level: 'ok' });
+  lines.push({ text: `${t('tentatives')} ${report.unlock_limiter}`, level: 'ok' });
   lines.push({
-    text: report.permissions.unsupported ? t('droits non vérifiés sous Windows') : `droits ${report.permissions.status}`,
+    text: report.permissions.unsupported ? t('droits non vérifiés sous Windows') : `${t('droits')} ${report.permissions.status}`,
     level: report.permissions.status === 'danger' ? 'bad' : report.permissions.status === 'warn' ? 'warn' : 'ok',
   });
   for (const entry of report.permissions.entries.filter((e) => e.status !== 'ok')) {
     lines.push({
-      text: t('  {path} : {mode} (attendu {expected}){v}', { path: entry.path, mode: entry.mode, expected: entry.expected, v: entry.note ? ` · ${entry.note}` : '' }),
+      text: t('  {path} : {mode} (attendu {expected}){v}', { path: entry.path, mode: entry.mode, expected: entry.expected, v: entry.note ? ` · ${t(entry.note)}` : '' }),
       level: entry.status === 'danger' ? 'bad' : 'warn',
     });
   }

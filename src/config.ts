@@ -20,7 +20,7 @@ export interface Preferences {
   autoLockSeconds: number;
   /** Secondes avant effacement du presse-papiers. 0 désactive. */
   clipboardClearSeconds: number;
-  /** Langue de l'interface : `fr` ou `en`. Vide = celle de l'environnement. */
+  /** Langue de l'interface : `fr` ou `en`. Vide = français. `HUSH_LANG` l'emporte. */
   lang: string;
 }
 
@@ -57,7 +57,7 @@ export function loadConfig(home: string): Config {
   try {
     parsed = Bun.TOML.parse(raw) as Record<string, unknown>;
   } catch (error) {
-    throw new HushError(`config illisible (${path}) : ${(error as Error).message}`);
+    throw new HushError(t('config illisible ({path}) : {v}', { path, v: (error as Error).message }));
   }
 
   const vaults: Record<string, ContextEntry> = {};
@@ -92,6 +92,20 @@ export function loadConfig(home: string): Config {
     vaults,
     preferences,
   };
+}
+
+/**
+ * Langue enregistrée, ou vide. Lue avant tout le reste : une config illisible ne
+ * doit pas arrêter une commande qui n'en a pas besoin, donc rien n'est levé ici.
+ */
+export function savedLanguage(home: string): string {
+  try {
+    const parsed = Bun.TOML.parse(readFileSync(configPath(home), 'utf8')) as { preferences?: { lang?: unknown } };
+    const lang = parsed.preferences?.lang;
+    return typeof lang === 'string' ? lang : '';
+  } catch {
+    return '';
+  }
 }
 
 export function savePreferences(home: string, preferences: Preferences): void {

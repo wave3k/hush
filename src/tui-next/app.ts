@@ -15,7 +15,7 @@ import { envVar } from '../env.ts';
 import { HushError } from '../errors.ts';
 import { loadConfig, savePreferences } from '../config.ts';
 import { doctorLines } from '../doctor.ts';
-import { getLocale, setLocale, t } from '../i18n.ts';
+import { getLocale, localeForced, setLocale, t } from '../i18n.ts';
 import { formatDate } from '../output.ts';
 import { safeText } from '../text.ts';
 import { TuiClient } from '../tui/client.ts';
@@ -38,9 +38,6 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
   if (client.isRemote) throw new HushError(t('la nouvelle TUI ne gère que le coffre local pour l’instant'));
   if (!client.hasLocalVault) throw new HushError(t('aucun coffre ici : crée-le avec « hush init »'));
 
-  // Même règle que la TUI classique : la préférence enregistrée l'emporte.
-  const preferred = client.config.preferences.lang;
-  if (preferred) setLocale(preferred);
   const clipEnv = envVar('CLIPBOARD_CLEAR');
   const clipDelay = clipEnv ? clipboardClearSeconds() : (client.config.preferences.clipboardClearSeconds ?? clipboardClearSeconds());
   const clipboard = new ClipboardGuard(clipDelay);
@@ -364,6 +361,9 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
       const next = getLocale() === 'fr' ? 'en' : 'fr';
       savePreferences(client.home, { ...preferences, lang: next });
       setLocale(next);
+      if (localeForced()) {
+        say(t('langue réglée : {lang} — au prochain lancement, HUSH_LANG l’emporte', { lang: next === 'fr' ? 'Français' : 'English' }));
+      }
     }
     client.config = loadConfig(client.home);
   };

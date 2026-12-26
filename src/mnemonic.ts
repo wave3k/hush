@@ -68,7 +68,7 @@ export function decodeMnemonic(words: string[]): Uint8Array {
     const word = raw.trim().toLowerCase().normalize('NFKD');
     const index = WORD_INDEX.get(word);
     if (index === undefined) {
-      throw new HushError(`« ${raw} » n'est pas un mot de la liste BIP-39`);
+      throw new HushError(t('« {raw} » n’est pas un mot de la liste BIP-39', { raw }));
     }
     for (let b = 10; b >= 0; b -= 1) bits.push((index >> b) & 1);
   }
@@ -80,7 +80,7 @@ export function decodeMnemonic(words: string[]): Uint8Array {
   const actual = bits.slice(entBits);
 
   if (expected.length !== actual.length || expected.some((bit, i) => bit !== actual[i])) {
-    throw new HushError('phrase invalide (somme de contrôle)');
+    throw new HushError(t('phrase invalide (somme de contrôle)'));
   }
 
   return new Uint8Array(entropy);

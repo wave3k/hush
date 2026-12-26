@@ -72,6 +72,7 @@ import {
   parseTarget,
   removeContext,
   renameContext,
+  savedLanguage,
   setDefault,
   upsertContext,
   type ContextEntry,
@@ -1525,7 +1526,7 @@ async function cmdUse(flags: Record<string, FlagValue>, positional: string[]): P
     ui.json({ default: name });
     return;
   }
-  ui.out(`${ui.ok('✓')} contexte courant : ${ui.bright(name)}`);
+  ui.out(`${ui.ok('✓')} ${t('contexte courant : {name}', { name: ui.bright(name) })}`);
 }
 
 async function cmdConnect(flags: Record<string, FlagValue>, positional: string[]): Promise<void> {
@@ -2764,11 +2765,20 @@ async function openTui(flags: Record<string, FlagValue>): Promise<void> {
   await runTui({ home: home(flags), context });
 }
 
+/** Valeur de --home, même si le reste de la ligne est mal écrit. */
+function homeArgument(argv: string[]): string | undefined {
+  const end = argv.indexOf('--');
+  const own = end < 0 ? argv : argv.slice(0, end);
+  const at = own.findIndex((arg) => arg === '--home' || arg.startsWith('--home='));
+  if (at < 0) return undefined;
+  return own[at] === '--home' ? own[at + 1] : own[at]!.slice('--home='.length);
+}
+
 async function main(): Promise<void> {
   // Langue avant le premier message : une erreur d'arguments doit déjà être
-  // dans la bonne langue.
-  initLocale();
+  // dans la bonne langue, donc --home est cherché avant l'analyse complète.
   const argv = process.argv.slice(2);
+  initLocale(savedLanguage(homeArgument(argv) ?? hushHome()));
   const { command, positional, flags, rest } = parseArgs(argv);
 
   // `hush` sans commande : la TUI est l'interface principale.

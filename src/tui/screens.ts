@@ -821,7 +821,7 @@ function drawHome(cv: Canvas, state: ViewState): void {
 }
 
 function drawSetupWelcome(cv: Canvas, state: ViewState): void {
-  drawChrome(cv, state, 'premier lancement');
+  drawChrome(cv, state, t('premier lancement'));
   const W = cv.width;
   const H = cv.height;
 
@@ -2640,11 +2640,11 @@ function drawConfirm(cv: Canvas, modal: Extract<Modal, { kind: 'confirm' }>): vo
 
 function drawHistory(cv: Canvas, modal: Extract<Modal, { kind: 'history' }>): void {
   const box = modalBox(cv, 66, Math.min(18, 6 + modal.versions.length));
-  modalTitle(cv, box, `historique · ${modal.name}`);
+  modalTitle(cv, box, t('historique · {name}', { name: modal.name }));
 
   cv.put(box.x + 3, box.y + 2, 'V', style(C.dim, C.bgModal));
   cv.put(box.x + 7, box.y + 2, 'DATE', style(C.dim, C.bgModal));
-  cv.put(box.x + 26, box.y + 2, 'CHANGEMENTS', style(C.dim, C.bgModal));
+  cv.put(box.x + 26, box.y + 2, t('CHANGEMENTS'), style(C.dim, C.bgModal));
 
   // Le plus récent en haut : le client renvoie l'historique du plus ancien au
   // plus récent, et `reverse()` le remettait dans cet ordre — la sélection
@@ -3058,7 +3058,7 @@ function drawPasswd(cv: Canvas, modal: Extract<Modal, { kind: 'passwd' }>): void
   const box = modalBox(cv, 56, framed ? 14 : 11);
   modalTitle(cv, box, modal.forced ? t('choisis ton mot de passe') : t('changer le mot de passe'));
   const rows: Array<[string, string, number]> = [
-    ['Actuel', modal.current, 0],
+    [t('Actuel'), modal.current, 0],
     [t('Nouveau'), modal.next, 1],
     [t('Confirmation'), modal.confirm, 2],
   ];
@@ -3292,7 +3292,7 @@ function drawDoctor(cv: Canvas, modal: Extract<Modal, { kind: 'doctor' }>): void
     : lines.some((line) => line.level === 'warn')
       ? 'warn'
       : 'ok';
-  modalTitle(cv, box, 'diagnostic', worst === 'bad' ? C.red : worst === 'warn' ? C.amber : C.green);
+  modalTitle(cv, box, t('diagnostic'), worst === 'bad' ? C.red : worst === 'warn' ? C.amber : C.green);
   const room = Math.max(1, modalRows(box));
   const hidden = lines.length > room;
   const shown = lines.slice(0, hidden ? Math.max(1, room - 1) : room);
