@@ -1726,7 +1726,8 @@ export class TuiApp {
         this.deleteSelected();
         break;
       case 'r':
-        if (this.state.folder === 'trash') this.restoreSelected();
+        // Dans la corbeille, « r » restaure ; après une lecture ratée, il la relance partout.
+        if (this.state.folder === 'trash' && this.state.list !== 'failed') this.restoreSelected();
         else void this.act(() => this.refresh());
         break;
       case 'y':
