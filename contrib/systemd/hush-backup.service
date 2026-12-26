@@ -16,7 +16,11 @@
 #   install -m 0644 contrib/systemd/hush-backup.timer   /etc/systemd/system/
 #   # optional: a second destination on another disk
 #   install -d -m 0700 -o hush -g hush /mnt/external/hush
-#   systemctl edit hush-backup.service   # Environment=HUSH_BACKUP_DIR=/mnt/external/hush
+#   systemctl edit hush-backup.service
+#     [Service]
+#     Environment=HUSH_BACKUP_DIR=/mnt/external/hush
+#     ReadWritePaths=/mnt/external/hush
+#   # without that last line, ProtectSystem=strict refuses the write
 #   systemctl daemon-reload && systemctl enable --now hush-backup.timer
 #   systemctl list-timers hush-backup.timer
 #
@@ -36,7 +40,8 @@ User=hush
 Group=hush
 Environment=HUSH_HOME=/var/lib/hush
 # Set this to a path on another disk to keep a copy that survives the vault's
-# disk. The default is the vault's own folder, which does not protect against it.
+# disk, and add it to ReadWritePaths= below. The default is the vault's own
+# folder, which does not protect against it.
 #Environment=HUSH_BACKUP_DIR=/mnt/external/hush
 # 14 days of history at one run per day. Raise it on the command line below.
 #Environment=HUSH_BACKUP_KEEP=14

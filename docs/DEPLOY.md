@@ -54,14 +54,6 @@ This is the whole point of the unit: encryption stops an agent from reading what
 it was not granted, and the **account boundary** stops it from writing the vault
 file at all. See [THREAT-MODEL.md](../THREAT-MODEL.md).
 
-## What was not tested
-
-- A **full machine reboot**. The test host ran unrelated services; `restart`,
-  `stop`/`start`, kill recovery and re-enable were covered instead. Nothing in the
-  unit depends on boot order beyond `After=network.target`.
-- systemd versions other than 255, and distributions other than Ubuntu 24.04.
-- Fail2ban, monitoring, log rotation: none is configured here.
-
 ## Notes on the unit
 
 - `Restart=on-failure`, not `always`: `hush daemon stop` must stay stopped.
@@ -115,11 +107,11 @@ sudo systemctl edit hush-backup.service
 # [Service]
 # Environment=HUSH_BACKUP_DIR=/mnt/external/hush
 # Environment=HUSH_BACKUP_KEEP=30
-sudo systemctl restart hush-backup.timer
+# ReadWritePaths=/mnt/external/hush
+sudo systemctl start hush-backup.service      # check that it can write there
 ```
 
-Then add `/mnt/external` to `ReadWritePaths=` in the service, or `ProtectSystem`
-will refuse the write.
+Without the `ReadWritePaths=` line, `ProtectSystem=strict` refuses the write.
 
 ### Restoring a cold backup
 

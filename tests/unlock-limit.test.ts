@@ -20,6 +20,7 @@ import {
   readUnlockState,
   registerUnlockFailure,
   unlockStatePath,
+  whenFree,
 } from '../src/unlockLimit.ts';
 import { removeDir } from './support/rm.ts';
 import { expectMode } from './support/platform.ts';
@@ -144,6 +145,41 @@ describe('état persisté', () => {
     for (let i = 0; i < 3; i += 1) registerUnlockFailure(home, now);
     expect(describeUnlockLimiter(home, now)).toMatch(/verrouillé/);
     expect(describeUnlockLimiter(home, now + 5000)).toMatch(/ralenti/);
+  });
+});
+
+describe('fichier occupé', () => {
+  const failing = (code: string, times: number) => {
+    let calls = 0;
+    const run = (): string => {
+      calls += 1;
+      if (calls <= times) throw Object.assign(new Error(code), { code });
+      return 'ok';
+    };
+    return { run, calls: () => calls };
+  };
+  const real = process.platform;
+  const as = (platform: string): void => {
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  };
+  afterEach(() => as(real));
+
+  test('sous Windows, un refus passager est réessayé, un refus durable remonte', () => {
+    as('win32');
+    const brief = failing('EPERM', 2);
+    expect(whenFree(brief.run)).toBe('ok');
+    expect(brief.calls()).toBe(3);
+    expect(() => whenFree(failing('EPERM', 99).run)).toThrow('EPERM');
+    const other = failing('ENOSPC', 1);
+    expect(() => whenFree(other.run)).toThrow('ENOSPC');
+    expect(other.calls()).toBe(1);
+  });
+
+  test('ailleurs, aucun nouvel essai', () => {
+    as('linux');
+    const once = failing('EPERM', 1);
+    expect(() => whenFree(once.run)).toThrow('EPERM');
+    expect(once.calls()).toBe(1);
   });
 });
 

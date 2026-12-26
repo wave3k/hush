@@ -95,6 +95,18 @@ export const TERMINAL_RESTORE =
 
 export { copyToClipboard } from '../clipboard.ts';
 
+/** Même avertissement que `hush init` : un mot de passe court demande un second ↵. */
+function warnShortPassword(form: { password: string; weak?: boolean; error?: string }): boolean {
+  if (form.password.length >= 12 || form.weak) {
+    form.weak = undefined;
+    form.error = undefined;
+    return false;
+  }
+  form.weak = true;
+  form.error = t('court (< 12 caractères) — ↵ encore pour accepter');
+  return true;
+}
+
 export class TuiApp {
   private readonly client: TuiClient;
   private readonly state: ViewState;
@@ -1397,6 +1409,7 @@ export class TuiApp {
 
   private handleSetupCreate(key: string): void {
     const setup = this.state.setup;
+    if (key !== 'enter') setup.weak = undefined;
     if (key === 'esc') {
       setup.password = '';
       setup.confirm = '';
@@ -1424,6 +1437,7 @@ export class TuiApp {
         setup.error = t('les deux saisies ne correspondent pas');
         return;
       }
+      if (warnShortPassword(setup)) return;
 
       const password = setup.password;
       void this.act(async () => {
@@ -2991,6 +3005,7 @@ export class TuiApp {
   }
 
   private modalInit(modal: Extract<Modal, { kind: 'init' }>, key: string): void {
+    if (key !== 'enter') modal.weak = undefined;
     if (key === 'esc') {
       this.state.modal = null;
       return;
@@ -3016,6 +3031,7 @@ export class TuiApp {
         modal.error = t('les deux saisies ne correspondent pas');
         return;
       }
+      if (warnShortPassword(modal)) return;
 
       void this.act(async () => {
         try {
