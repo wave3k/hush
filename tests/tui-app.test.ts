@@ -841,5 +841,17 @@ describe('TuiApp : fiche et liste', () => {
     };
     await expect(inner.refresh()).rejects.toThrow('ssh coupé');
     expect(inner.state.list).toBe('failed');
+
+    // « r pour réessayer » vaut aussi dans la corbeille, où « r » restaure d’habitude.
+    let reads = 0;
+    (inner.client as { list: () => Promise<unknown[]> }).list = async () => {
+      reads += 1;
+      return [];
+    };
+    inner.state.folder = 'trash';
+    withSize(120, 30, () => inner.handleKey('r'));
+    await Bun.sleep(0);
+    expect(reads).toBeGreaterThan(0);
+    expect(inner.state.list as string).toBe('ready');
   });
 });
