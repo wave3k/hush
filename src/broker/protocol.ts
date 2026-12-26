@@ -3,6 +3,7 @@ import type { ItemFull, ItemSummary, DataOp } from '../ops.ts';
 import type { VersionInfo } from '../vault.ts';
 import type { CreateTokenOptions } from '../tokens.ts';
 import type { AuditFilter } from '../audit.ts';
+import type { ErrorReason } from '../errors.ts';
 
 export type { ItemFull, ItemSummary };
 
@@ -89,7 +90,7 @@ export interface InvitePayload {
 
 export type HistoryPayload = { item: ItemSummary; versions: VersionInfo[] };
 
-export type Reply<T = unknown> = { ok: true; data: T } | { ok: false; error: string; code: number };
+export type Reply<T = unknown> = { ok: true; data: T } | { ok: false; error: string; code: number; reason?: ErrorReason };
 
 /** Enveloppe envoyée par un client distant au-dessus de SSH (à plat). */
 export type RpcRequest = Op extends infer T

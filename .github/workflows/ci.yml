@@ -45,4 +45,10 @@ jobs:
           ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
           "./dist/hush$ext" --version
           "./dist/hush$ext" --help > /dev/null
+          # Le démon se relance depuis le binaire lui-même : on le vérifie sur chaque plateforme.
+          export HUSH_HOME="$RUNNER_TEMP/smoke" HUSH_PASSWORD="smoke-test-password" HUSH_LANG=fr
+          "./dist/hush$ext" init > /dev/null
+          "./dist/hush$ext" unlock --json > /dev/null
+          "./dist/hush$ext" status --json | grep -q '"unlocked": *true'
+          "./dist/hush$ext" lock
       - run: bun run test

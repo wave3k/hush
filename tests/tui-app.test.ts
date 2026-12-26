@@ -727,3 +727,55 @@ describe('TuiApp : la sélection suit le secret', () => {
     expect(inner.state.sel).toBe(0);
   });
 });
+
+describe('TuiApp : écrans des coffres, des appareils et des demandes', () => {
+  const coffre = { name: 'local', target: 'local', fingerprint: '—', default: true, current: true, remote: false };
+
+  test('depuis les coffres, les lettres des onglets mènent aux onglets', () => {
+    for (const [key, screen] of [['t', 'tokens'], ['s', 'settings'], ['?', 'help']] as const) {
+      const app = new TuiApp(tempHome());
+      const inner = internals(app);
+      inner.state.unlocked = true;
+      inner.state.screen = 'contexts';
+      inner.state.contexts = [coffre];
+      withSize(120, 30, () => inner.handleKey(key));
+      expect(inner.state.screen as string).toBe(screen);
+    }
+  });
+
+  test('Entrée sur un appareil propose de le révoquer, comme l’annonce la barre', () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app);
+    inner.state.unlocked = true;
+    inner.state.screen = 'clients';
+    inner.state.clients = [{ id: 'abc', label: 'portable', fingerprint: null, paired_at: 0, last_seen_at: null }];
+    withSize(120, 30, () => inner.handleKey('enter'));
+    expect(inner.state.modal?.kind).toBe('confirm');
+  });
+
+  test('une demande repoussée puis traitée ailleurs n’empêche pas la suivante de s’ouvrir', async () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app) as Internals & {
+      dismissedRequests: Set<string>;
+      client: unknown;
+      refreshStatus(): Promise<void>;
+    };
+    inner.state.unlocked = true;
+    inner.dismissedRequests.add('ancienne');
+    const request = {
+      id: 'nouvelle', kind: 'item', target: 'openai', reason: 'test', requester: 'agent',
+      created_at: Date.now(), expires_at: Date.now() + 600_000, status: 'pending', decided_at: null,
+      token: null, matches: 1, sensitive: [], digest: 'empreinte',
+    };
+    inner.client = {
+      status: async () => ({ running: true, unlocked: true, pending_requests: 1 }),
+      requests: async () => [request],
+    };
+
+    await inner.refreshStatus();
+    await Bun.sleep(0);
+
+    expect(inner.state.modal?.kind).toBe('request');
+    expect(inner.dismissedRequests.size).toBe(0);
+  });
+});

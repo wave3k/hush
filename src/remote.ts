@@ -135,6 +135,16 @@ export async function rpcRaw<T>(entry: ContextEntry, request: Record<string, unk
 const accepted = new Map<string, string>();
 
 /**
+ * Le serveur demande-t-il le mot de passe ? « reason » le dit sans dépendre de sa
+ * langue ; les messages restent reconnus pour un serveur pas encore mis à jour.
+ */
+function wantsPassword(reply: Extract<Reply, { ok: false }>): boolean {
+  if (reply.code !== 2) return false;
+  if (reply.reason === 'password_required') return true;
+  return /mot de passe requis|verrouillé|password required|vault locked/.test(reply.error);
+}
+
+/**
  * Exécute une opération sur un contexte distant.
  * Si le coffre distant est verrouillé, on demande le mot de passe une fois
  * et on rejoue la requête.
@@ -154,7 +164,7 @@ export async function rpcContext<T>(entry: ContextEntry, op: Op): Promise<T> {
   if (first.ok) return first.data as T;
 
   // Un jeton verrouillé n'existe pas : seule l'absence de mot de passe se rejoue.
-  if (!token && first.code === 2 && /mot de passe requis|verrouillé/.test(first.error)) {
+  if (!token && wantsPassword(first)) {
     const password = await resolvePassword(false);
     const second = await rpcTo(host, { ...op, client_id: entry.clientId, password });
     const data = unwrap(second) as T;

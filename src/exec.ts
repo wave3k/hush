@@ -136,11 +136,52 @@ export interface CaptureOptions extends ExecOptions {
   timeoutMs: number;
 }
 
+/** Temps laissé aux tubes pour se vider après l'arrêt, avant de cesser de lire. */
+const KILL_GRACE_MS = 500;
+
+/**
+ * Arrête la commande et ses sous-processus. Tuer le seul fils direct laisse un
+ * « sh -c » ou un « npm run » continuer, secret en main, et garder les tubes
+ * ouverts. Le fils est chef de son groupe (« detached ») : on vise le groupe.
+ */
+function killTree(pid: number): void {
+  try {
+    if (process.platform === 'win32') {
+      Bun.spawnSync(['taskkill', '/pid', String(pid), '/t', '/f'], { stdout: 'ignore', stderr: 'ignore' });
+    } else {
+      process.kill(-pid, 'SIGKILL');
+    }
+  } catch {
+    /* plus personne dans le groupe */
+  }
+}
+
+/** Groupes en cours : hors du nôtre, un signal reçu ne les atteint plus tout seul. */
+const running = new Set<number>();
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+function stopRunning(signal: NodeJS.Signals): void {
+  for (const pid of running) killTree(pid);
+  running.clear();
+  for (const each of STOP_SIGNALS) process.off(each, stopRunning);
+  // Sans autre écouteur, le signal reprend son effet par défaut.
+  if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+}
+
+function track(pid: number): () => void {
+  if (running.size === 0) for (const signal of STOP_SIGNALS) process.on(signal, stopRunning);
+  running.add(pid);
+  return () => {
+    running.delete(pid);
+    if (running.size === 0) for (const signal of STOP_SIGNALS) process.off(signal, stopRunning);
+  };
+}
+
 /**
  * Comme `execWithSecret`, mais pour un appelant dont la sortie standard est un
  * protocole (le serveur MCP) : la sortie est captée, bornée, puis expurgée de la
- * valeur avant d'être rendue. Le délai arrête la commande ; au-delà de
- * EXEC_MAX_CAPTURE octets de sortie, elle est arrêtée aussi.
+ * valeur avant d'être rendue. Le délai arrête la commande et ses
+ * sous-processus ; au-delà de EXEC_MAX_CAPTURE octets de sortie, aussi.
  */
 export async function runCaptured({ command, value, envName, timeoutMs }: CaptureOptions): Promise<CapturedRun> {
   const env = childEnv(process.env);
@@ -156,6 +197,7 @@ export async function runCaptured({ command, value, envName, timeoutMs }: Captur
       stdin: envName === null ? new TextEncoder().encode(value) : 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
+      detached: process.platform !== 'win32',
     });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -166,20 +208,35 @@ export async function runCaptured({ command, value, envName, timeoutMs }: Captur
 
   let timedOut = false;
   let overflow = false;
+  const untrack = track(child.pid);
+  const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const stop = (): void => {
+    killTree(child.pid);
+    // Un sous-processus sorti du groupe peut tenir les tubes : on n'attend pas.
+    grace ??= setTimeout(() => {
+      for (const reader of readers) void reader.cancel().catch(() => {});
+    }, KILL_GRACE_MS);
+  };
   const timer = setTimeout(() => {
     timedOut = true;
-    child.kill('SIGKILL');
+    stop();
   }, timeoutMs);
 
   const collect = async (stream: ReadableStream<Uint8Array>): Promise<Buffer> => {
     const chunks: Buffer[] = [];
     let size = 0;
-    for await (const chunk of stream) {
+    const reader = stream.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+    readers.push(reader);
+    for (;;) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
       chunks.push(Buffer.from(chunk));
       size += chunk.length;
       if (size > EXEC_MAX_CAPTURE) {
         overflow = true;
-        child.kill('SIGKILL');
+        stop();
+        await reader.cancel().catch(() => {});
         break;
       }
     }
@@ -207,5 +264,7 @@ export async function runCaptured({ command, value, envName, timeoutMs }: Captur
     };
   } finally {
     clearTimeout(timer);
+    clearTimeout(grace);
+    untrack();
   }
 }

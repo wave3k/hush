@@ -645,7 +645,7 @@ changes in the file in between, it is refused.
   daemon derives the VMK and keeps it **in memory only**.
 - In exchange, the daemon hands back a **session token** (`hushs_…`), like
   `ssh-agent`: `eval "$(hush unlock)"` exports it into `HUSH_SESSION` for this
-  shell (`--shell fish` for fish). The TUI does not inherit it: it asks for the
+  shell (`--shell fish` for fish, `--shell powershell` for PowerShell; `hush lock` takes the same option). The TUI does not inherit it: it asks for the
   password and keeps its own session in memory.
 - A session handed to a shell **cannot grant**: `approve`, `token.create` and
   `token.rotate` also carry the master password, checked by the daemon (and
