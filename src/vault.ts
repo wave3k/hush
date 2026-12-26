@@ -628,6 +628,10 @@ export function rollbackItem(ctx: VaultContext, name: string, version: number): 
     if (!stored) throw new HushError(t('version {version} introuvable pour « {name} »', { version, name }));
 
     const payload = openVersion(ctx, stored);
+    // La version peut porter un ancien nom, repris depuis par un autre secret.
+    if (nameKey(payload.name) !== nameKey(existing.payload.name) && findAnyItem(ctx, payload.name)) {
+      throw new HushError(t('un item nommé « {name} » existe déjà', { name: payload.name }));
+    }
     const blob = sealCurrent(ctx, storedOrThrow(ctx, existing.id), payload);
     const next = nextVersion(ctx.db, existing.id);
     const updatedAt = updateItem(ctx.db, existing.id, blob);

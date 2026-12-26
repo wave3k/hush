@@ -22,6 +22,8 @@ identifiers, so existing vaults keep opening.
   config, a wrong recovery phrase, and several titles and labels of the classic
   TUI and of the diagnostics (#20, #37).
 - TUI next: confirmations accept `y` as well as `o`, and show `y` in English (#45).
+- `hush rollback` is refused when the old version's name now belongs to another
+  secret. It used to leave two secrets with the same name.
 
 ## [0.2.5] — 2026-12-26
 

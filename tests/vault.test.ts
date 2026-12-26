@@ -169,6 +169,22 @@ describe('versions', () => {
     db.close();
   });
 
+  test('rollback refuse de reprendre un nom réutilisé depuis', async () => {
+    const { path } = tempVault();
+    const db = openDb(path, { create: true });
+    await initVault(db, path, PASSWORD);
+    const ctx = await unlockVault(db, path, PASSWORD);
+
+    addItem(ctx, { name: 'alpha', type: 'note', value: 'v1', tags: [] });
+    editItem(ctx, 'alpha', { name: 'beta' });
+    addItem(ctx, { name: 'alpha', type: 'note', value: 'v2', tags: [] });
+
+    expect(() => rollbackItem(ctx, 'beta', 1)).toThrow();
+    expect(listItems(ctx).map((item) => item.payload.name).sort()).toEqual(['alpha', 'beta']);
+    expect(itemHistory(ctx, 'beta').versions).toHaveLength(2);
+    db.close();
+  });
+
   test('edit partiel ne touche pas aux autres champs', async () => {
     const { path } = tempVault();
     const db = openDb(path, { create: true });
