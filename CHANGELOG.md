@@ -9,6 +9,20 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+### Changed
+
+- `HUSH_LANG` now wins over the language saved in the settings, in the terminal
+  interfaces too. It used to be the other way round there (#19).
+
+### Fixed
+
+- Commands use the language chosen in the settings or the first launch, not only
+  `HUSH_LANG` (#19).
+- Messages and labels that stayed in French in English: `hush use`, an unreadable
+  config, a wrong recovery phrase, and several titles and labels of the classic
+  TUI and of the diagnostics (#20, #37).
+- TUI next: confirmations accept `y` as well as `o`, and show `y` in English (#45).
+
 ## [0.2.5] — 2026-12-26
 
 Mostly fixes: mistyped options, backups, remote vaults, `hush_exec`, Windows and

@@ -391,5 +391,5 @@ export function denyRequest(ctx: VaultContext, id: string): AccessRequest {
 }
 
 export function statusLabel(status: RequestStatus): string {
-  return { pending: 'en attente', approved: t('approuvée'), denied: t('refusée'), expired: t('expirée') }[status];
+  return { pending: t('en attente'), approved: t('approuvée'), denied: t('refusée'), expired: t('expirée') }[status];
 }

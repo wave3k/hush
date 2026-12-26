@@ -97,7 +97,7 @@ export function call<T>(home: string, op: Request): Promise<T> {
         reject(
           error.code === 'ENOENT' || error.code === 'ECONNREFUSED'
             ? new NoDaemonError(t('aucune session de coffre en cours'))
-            : new HushError(`socket : ${error.message}`),
+            : new HushError(t('socket : {v}', { v: error.message })),
         ),
       );
     });
