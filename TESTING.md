@@ -16,7 +16,7 @@ on its own.
 
 ```bash
 bun install
-bun run build          # → dist/hush, ≈105 MB, self-contained
+bun run build          # → dist/hush, ≈125 MB on Linux x64, self-contained
 ```
 
 The binary embeds Bun: you can copy it to the VPS without installing anything
@@ -238,8 +238,9 @@ hush token rotate ab12cd34   # new token, old one revoked
 hush token revoke ab12cd34   # keys destroyed
 ```
 
-Without `--type`, a `--tag dev` token can reach a `crypto_seed` tagged dev: the
-CLI prints a warning at creation.
+Without `--type`, a `--tag dev` token still does not reach a `crypto_seed` tagged
+dev: sensitive types need `--allow-sensitive`, or `--item` with the secret's name.
+The CLI lists what was left out at creation.
 
 ---
 
@@ -471,6 +472,10 @@ hush token list                   # the granted access is a token, revocable
 | `HUSH_BACKUP_DIR` | folder for `hush backup auto` (default `~/.hush/backups`) |
 | `HUSH_BACKUP_KEEP` | how many cold backups to keep (default 14) |
 | `HUSH_REMOTE_BIN` | binary name on the server (default `hush`) |
+| `HUSH_LANG` | `fr` (default) or `en`; takes precedence over `[preferences]` |
+| `HUSH_TUI` | `next` opens the experimental interface (Linux x64) |
+| `HUSH_MOTION` | `0` turns off the animations of the experimental interface |
+| `HUSH_MCP_EXEC` | `1` allows `hush_exec` when `hush mcp` runs over SSH on the vault's machine |
 | `HUSH_SSH_REUSE` | `0` opens one SSH connection per remote call; by default one stays open for 60 s and is shared (about 0.4 s per call instead of 2–3 s) |
 
 ---
@@ -486,5 +491,6 @@ hush token list                   # the granted access is a token, revocable
 | `le démon de session n'a pas démarré` (the session daemon did not start) | orphaned socket | `hush daemon stop` then retry |
 | `un jeton ne peut que lire` (a token can only read) | write with `HUSH_TOKEN` | tokens are read-only |
 
-The program's messages are in French. Exit codes: `0` success · `1` error ·
+The table shows the messages in French, the default language; `HUSH_LANG=en`, or the
+language in the settings, shows them in English. Exit codes: `0` success · `1` error ·
 `2` authorization refused.

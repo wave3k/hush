@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { readAudit } from '../src/audit.ts';
 import { createBackup, restoreBackup, verifyBackup } from '../src/backup.ts';
 import { openDb, SCHEMA_VERSION, setMeta } from '../src/db.ts';
-import { readUnlockState, unlockStatePath } from '../src/unlockLimit.ts';
+import { readUnlockState, registerUnlockFailure, unlockStatePath } from '../src/unlockLimit.ts';
 import { executeAdminOp, executeOp } from '../src/ops.ts';
 import { addItem, changeMasterPassword, initVault, unlockVault, type VaultContext } from '../src/vault.ts';
 import { stopDaemonOrFail, tryCall, socketPath } from '../src/broker/client.ts';
@@ -215,6 +215,8 @@ describe('restauration', () => {
     ctx.db.close();
     const current = openDb(ctx.path);
     while (describeDelay(home) === 0) await unlockVault(current, ctx.path, 'faux').catch(() => undefined);
+    // Le premier délai dure une seconde : une machine lente le dépasse avant la restauration.
+    for (let i = 0; i < 6; i += 1) registerUnlockFailure(home);
     current.close();
 
     await expect(restoreBackup(ctx.path, dest, PASSWORD)).rejects.toThrow(/trop de tentatives|too many/);

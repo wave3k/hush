@@ -159,6 +159,23 @@ passe maître.
 Note la clé de secours et garde-la **hors** de la machine qui porte le coffre. Pour
 un coffre jetable le temps d'essayer, définis `HUSH_HOME=/tmp/hush-test`.
 
+### Laisser un agent l'installer
+
+Un agent peut installer Hush et créer le coffre pour toi, avec un mot de passe
+que tu remplaceras tout de suite :
+
+```bash
+HUSH_PASSWORD=simple hush init --provisional   # sans HUSH_PASSWORD : trois mots au hasard sont affichés
+```
+
+Tant que tu n'as pas choisi le tien, le coffre refuse toute écriture, et la clé de
+secours n'est montrée à personne. Ouvre `hush` et entre le mot de passe
+provisoire : la TUI te demande aussitôt de choisir ton mot de passe, puis montre ta
+clé de secours une seule fois (celle de l'installation est remplacée). Le coffre
+reçoit aussi une nouvelle clé maîtresse : une copie gardée par celui qui l'a
+installé n'ouvre rien de ce que tu ajoutes ensuite. `hush passwd` fait la même chose
+en ligne de commande.
+
 ### Donner un accès à un agent
 
 ```bash
@@ -252,7 +269,7 @@ La liste complète, avec ce que chaque limite signifie en pratique, est dans
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Faire tourner Hush en service, avec sauvegardes automatiques |
 | [THREAT-MODEL.md](THREAT-MODEL.md) | Ce que Hush protège, et ce qu'il ne protège pas |
 | [docs/DESIGN.fr.md](docs/DESIGN.fr.md) | Notes de conception : principes, clés, jetons et flux d'approbation, feuille de route |
-| [docs/I18N.md](docs/I18N.md) | Comment fonctionnent les traductions |
+| [docs/I18N.md](docs/I18N.md) | Comment fonctionnent les traductions (en anglais) |
 | [CHANGELOG.md](CHANGELOG.md) | Ce qui change à chaque release (en anglais) |
 
 ## Statut

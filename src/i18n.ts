@@ -60,6 +60,22 @@ export function initLocale(saved?: string): Locale {
  * dans `t()`. `{nom}` marque une valeur interpolée.
  */
 export const EN: Record<string, string> = {
+  "court (< 12 caractères) — ↵ encore pour accepter": "short (< 12 characters) — ↵ again to accept",
+  "démon de session : état, arrêt": "session daemon: state, stop",
+  "jours gardés (retention, export, prune)": "days kept (retention, export, prune)",
+  "sans question (scripts, avec --json)": "no questions (scripts, with --json)",
+  "variable qui le reçoit, ou entrée standard": "variable that receives it, or standard input",
+  "échouer si une permission manque": "fail when a permission is missing",
+  "--reason <texte>": "--reason <text>",
+  "raison montrée à l’humain": "reason shown to the human",
+  "langue : fr ou en (l’emporte sur les réglages)": "language: fr or en (wins over the settings)",
+  "nouveau mot de passe, pour passwd et recover sans terminal": "new password, for passwd and recover without a terminal",
+  "client SSH à utiliser (défaut : ssh)": "SSH client to use (default: ssh)",
+  "1 : autorise hush_exec quand hush mcp tourne sur la machine du coffre par SSH": "1: allow hush_exec when hush mcp runs on the vault's machine over SSH",
+  "dossier de backup auto (défaut : backups/ dans le dossier de données)": "folder for backup auto (default: backups/ in the data folder)",
+  "copies gardées par backup auto (défaut : 14)": "copies kept by backup auto (default: 14)",
+  "0 : pas d’animations dans la nouvelle interface": "0: no animations in the new interface",
+  "next : nouvelle interface, expérimentale (Linux x64)": "next: new interface, experimental (Linux x64)",
   "identifiant de {what} requis": "{what} id required",
   "config illisible ({path}) : {v}": "unreadable config ({path}): {v}",
   "« {raw} » n’est pas un mot de la liste BIP-39": "\"{raw}\" is not a word of the BIP-39 list",

@@ -2625,6 +2625,8 @@ function cmdHelp(): void {
   ui.out();
   ui.out(`  ${ui.bright('HUSH')} ${ui.dim(VERSION)}`);
   ui.out(ui.dim(t('  Le coffre de secrets auto-hébergé, pensé pour les humains et leurs agents.')));
+  // Lisible dans les deux langues : c'est la ligne qu'on cherche quand on ne lit pas l'autre.
+  ui.out(ui.dim('  Français : HUSH_LANG=fr · English: HUSH_LANG=en'));
   ui.out();
   ui.out(`  ${ui.accent(t('Interface'))}`);
   ui.out();
@@ -2638,6 +2640,7 @@ function cmdHelp(): void {
   ui.out(`    eval "$(hush unlock)"            ${t('ouvrir une session pour ce shell (--shell fish)')}`);
   ui.out(`    hush lock                        ${t('verrouiller et fermer la session')}`);
   ui.out(`    hush status                      ${t('état de la session')}`);
+  ui.out(`    hush daemon [status|stop]        ${t('démon de session : état, arrêt')}`);
   ui.out(`    hush passwd                      ${t('changer le mot de passe maître')}`);
   ui.out(`    hush recover                     ${t('mot de passe oublié : clé de secours')}`);
   ui.out(`        [--new-recovery-key]              ${t('et remplacer la clé de secours')}`);
@@ -2657,7 +2660,7 @@ function cmdHelp(): void {
   ui.out();
   ui.out(`    ${t('hush backup [fichier]            ')}${t('copie vérifiée (défaut : ~/.hush/backups/)')}`);
   ui.out(`    ${t('hush backup verify <fichier>     ')}${t('relire une sauvegarde')}`);
-  ui.out(`    hush backup auto                 ${t('copie à froid, sans mot de passe (timer)')}`);
+  ui.out(`    hush backup auto [--keep N]      ${t('copie à froid, sans mot de passe (timer)')}`);
   ui.out(`    ${t('hush restore-backup <fichier>    ')}${t('remplacer le coffre (l’ancien est gardé)')}`);
   ui.out();
   ui.out(`  ${ui.accent(t('Journal d’audit'))}`);
@@ -2668,6 +2671,7 @@ function cmdHelp(): void {
   ui.out(`    hush audit retention             ${t('ce qui pourrait être purgé (ne modifie rien)')}`);
   ui.out(`    ${t('hush audit export <fichier>      ')}${t('archive déchiffrée des entrées à purger')}`);
   ui.out(`    hush audit prune --archive <f>   ${t('archive puis purge (définitif)')}`);
+  ui.out(`        --keep-days N                     ${t('jours gardés (retention, export, prune)')}`);
   ui.out(`        ${t('--limit N (0 = tout) --item <nom> --action get')}`);
   ui.out(`        --actor token|remote|session|local --denied`);
   ui.out();
@@ -2691,6 +2695,7 @@ function cmdHelp(): void {
   ui.out();
   ui.out(`    hush invite                      ${t('code d’appairage (sur le coffre)')}`);
   ui.out(`    ${t('hush connect <hôte> [nom]        ')}${t('appairer cette machine')}`);
+  ui.out(`        --fingerprint <f> --code <c>      ${t('sans question (scripts, avec --json)')}`);
   ui.out(`    hush contexts                    ${t('lister les coffres connus')}`);
   ui.out(`    ${t('hush use <nom>                   ')}${t('choisir le coffre courant')}`);
   ui.out(`    hush clients / unpair <id>       ${t('appareils appairés')}`);
@@ -2703,8 +2708,11 @@ function cmdHelp(): void {
   ui.out(`    hush whoami                      ${t('périmètre du jeton courant (HUSH_TOKEN)')}`);
   ui.out(`    hush lend                        ${t('prêter un accès choisi dans une liste')}`);
   ui.out(`    ${t('hush exec --item <nom> -- cmd    ')}${t('lancer une commande avec le secret, sans l’afficher')}`);
+  ui.out(`        --env <VAR> | --stdin             ${t('variable qui le reçoit, ou entrée standard')}`);
   ui.out(`    ${t('hush check <nom>                 ')}${t('vérifier un jeton GitHub stocké')}`);
+  ui.out(`        --require <scopes>                ${t('échouer si une permission manque')}`);
   ui.out(`    ${t('hush get <nom> --wait 120        ')}${t('demander l’accès et attendre la décision')}`);
+  ui.out(`        ${t('--reason <texte>                   ')}${t('raison montrée à l’humain')}`);
   ui.out(`    hush token revoke --for <agent>  ${t('révoquer tous ses jetons')}`);
   ui.out(`    hush token purge                 ${t('effacer les jetons morts')}`);
   ui.out(`        --tag <t> --item <n> --type <t>   ${t('périmètre (au moins un tag ou item)')}`);
@@ -2733,14 +2741,22 @@ function cmdHelp(): void {
   ui.out();
   ui.out(`  ${ui.accent(t('Environnement'))}`);
   ui.out();
+  ui.out(`    HUSH_LANG          ${t('langue : fr ou en (l’emporte sur les réglages)')}`);
   ui.out(`    HUSH_HOME          ${t('dossier de données')}`);
   ui.out(`    HUSH_PASSWORD      ${t('mot de passe maître (scripts, tests)')}`);
+  ui.out(`    HUSH_NEW_PASSWORD  ${t('nouveau mot de passe, pour passwd et recover sans terminal')}`);
   ui.out(`    HUSH_AUTO_LOCK     ${t('secondes avant verrouillage auto (défaut : 900, ou le réglage du setup ; 0 = jamais)')}`);
   ui.out(`    HUSH_CLIPBOARD_CLEAR  ${t('secondes avant effacement du presse-papiers (défaut : 30 ; 0 = jamais)')}`);
   ui.out(`    HUSH_SESSION       ${t('jeton de session, posé par eval "$(hush unlock)"')}`);
   ui.out(`    HUSH_REMOTE_BIN    ${t('binaire distant (défaut : hush)')}`);
   ui.out(`    HUSH_SSH_REUSE     ${t('0 : une connexion SSH par appel (défaut : connexion partagée, 60 s)')}`);
+  ui.out(`    HUSH_SSH_BIN       ${t('client SSH à utiliser (défaut : ssh)')}`);
   ui.out(`    HUSH_TOKEN         ${t('jeton d’agent (lecture seule)')}`);
+  ui.out(`    HUSH_MCP_EXEC      ${t('1 : autorise hush_exec quand hush mcp tourne sur la machine du coffre par SSH')}`);
+  ui.out(`    HUSH_BACKUP_DIR    ${t('dossier de backup auto (défaut : backups/ dans le dossier de données)')}`);
+  ui.out(`    HUSH_BACKUP_KEEP   ${t('copies gardées par backup auto (défaut : 14)')}`);
+  ui.out(`    HUSH_TUI           ${t('next : nouvelle interface, expérimentale (Linux x64)')}`);
+  ui.out(`    HUSH_MOTION        ${t('0 : pas d’animations dans la nouvelle interface')}`);
   ui.out();
   ui.out(`  ${ui.dim(t('Codes de sortie : 0 succès · 1 erreur · 2 refus d’autorisation'))}`);
   ui.out();

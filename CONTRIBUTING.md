@@ -19,8 +19,9 @@ bun test --timeout=60000
   `tests/security.test.ts`).
 - No new dependency without discussion: the attack surface matters.
 - No real secret in the repository, even in tests; fake data only.
-- Documentation is written in English. The program's own messages are currently
-  in French; code and identifiers follow the rest of the repository.
+- Documentation is written in English. The program's messages are written in
+  French in the code and translated in `src/i18n.ts` (see [docs/I18N.md](docs/I18N.md));
+  code and identifiers follow the rest of the repository.
 
 ## Vulnerabilities
 

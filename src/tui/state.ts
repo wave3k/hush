@@ -29,6 +29,8 @@ export interface SetupState {
   fingerprint: string;
   connectStep: 'host' | 'fingerprint' | 'code';
   error?: string;
+  /** Mot de passe court déjà signalé : le prochain ↵ l'accepte. */
+  weak?: boolean;
   /** Minutes. 0 = jamais. */
   autoLockMinutes: number;
   /** Secondes. 0 = jamais. */
@@ -140,7 +142,7 @@ export type Modal =
     }
   | { kind: 'invite'; words: string[]; expiresAt: number }
   | { kind: 'recovery'; words: string[]; fingerprint: string; openedAt: number }
-  | { kind: 'init'; password: string; confirm: string; focus: 0 | 1; error?: string }
+  | { kind: 'init'; password: string; confirm: string; focus: 0 | 1; error?: string; weak?: boolean }
   | {
       kind: 'connect';
       step: 'host' | 'fingerprint' | 'code';

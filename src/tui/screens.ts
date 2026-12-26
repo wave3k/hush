@@ -925,7 +925,7 @@ function drawSetupCreate(cv: Canvas, state: ViewState): void {
   }
 
   if (setup.error) {
-    cv.put(x, y, truncate(setup.error, cv.width - x - 3), style(C.red));
+    cv.put(x, y, truncate(setup.error, cv.width - x - 3), style(setup.weak ? C.amber : C.red));
   } else if (state.busy) {
     cv.put(x, y, t('Création du coffre, quelques secondes…'), style(C.accent));
   } else {
@@ -2890,7 +2890,7 @@ function drawInit(cv: Canvas, modal: Extract<Modal, { kind: 'init' }>): void {
   });
 
   if (modal.error) {
-    cv.put(box.x + 3, box.y + 7, truncate(modal.error, box.w - 6), style(C.red, C.bgModal));
+    cv.put(box.x + 3, box.y + 7, truncate(modal.error, box.w - 6), style(modal.weak ? C.amber : C.red, C.bgModal));
   } else {
     cv.put(box.x + 3, box.y + 7, t('12 caractères minimum recommandé'), style(C.dim, C.bgModal));
   }
