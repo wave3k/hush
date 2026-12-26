@@ -394,6 +394,28 @@ export const padStart = (text: string, max: number): string => {
   return len >= max ? truncate(clean, max) : ' '.repeat(max - len) + clean;
 };
 
+/** Début de `text` qui tient dans `max` colonnes. */
+export function takeWidth(text: string, max: number): string {
+  let out = '';
+  for (const char of text) {
+    if (width(out + char) > max) break;
+    out += char;
+  }
+  return out;
+}
+
+/** Coupe sans chercher les espaces : une clé n'en a pas, et aucun caractère ne doit se perdre. */
+export function wrapHard(text: string, max: number): string[] {
+  const out: string[] = [];
+  let rest = text;
+  while (rest) {
+    const part = takeWidth(rest, Math.max(1, max)) || [...rest][0]!;
+    out.push(part);
+    rest = rest.slice(part.length);
+  }
+  return out;
+}
+
 /** Découpe en lignes de `max` colonnes, sur les espaces quand c'est possible. */
 export function wrap(text: string, max: number): string[] {
   if (max <= 0) return [];
@@ -441,8 +463,10 @@ export function wrap(text: string, max: number): string[] {
 const sgr = (cell: Cell): string => {
   let out = '';
   if (cell.bold) out += '\x1b[1m';
-  if (cell.fg) out += colorSeq(cell.fg, 'fg');
-  if (cell.bg) out += colorSeq(cell.bg, 'bg');
+  // Toujours les deux couleurs : laissées au terminal, le texte clair disparaît
+  // sur un thème à fond blanc.
+  out += colorSeq(cell.fg || C.text, 'fg');
+  out += colorSeq(cell.bg || C.black, 'bg');
   return out;
 };
 

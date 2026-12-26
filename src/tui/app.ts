@@ -20,6 +20,7 @@ import {
   listWindow,
   MIN_COLS,
   MIN_ROWS,
+  detailBody,
   recoveryFits,
   renderLayout,
   requestWarningFits,
@@ -348,6 +349,8 @@ export class TuiApp {
     const kind = this.state.modal?.kind;
     if (kind !== 'unlock' && kind !== 'recovery') closeModal(this.state);
     this.state.items = [];
+    this.state.list = 'pending';
+    this.state.detailScroll = 0;
     this.state.trash = [];
     this.state.tags = [];
     this.state.detail = null;
@@ -553,10 +556,15 @@ export class TuiApp {
       return;
     }
 
-    const [items, everything] = await Promise.all([
-      this.client.list(false),
-      this.client.list(true),
-    ]);
+    let items: ItemSummary[];
+    let everything: ItemSummary[];
+    try {
+      [items, everything] = await Promise.all([this.client.list(false), this.client.list(true)]);
+    } catch (error) {
+      if (this.state.list === 'pending') this.state.list = 'failed';
+      throw error;
+    }
+    this.state.list = 'ready';
 
     // Lu avant de remplacer la liste : elle est triée par date de changement, un
     // secret modifié y change de ligne.
@@ -974,6 +982,9 @@ export class TuiApp {
 
   private scrollList(direction: -1 | 1): void {
     switch (this.state.screen) {
+      case 'detail':
+        this.scrollDetail(direction);
+        return;
       case 'main':
         if (!this.state.unlocked) return;
         this.move(direction);
@@ -1773,6 +1784,12 @@ export class TuiApp {
       case 'j':
         this.stepDetail(1);
         break;
+      case 'pgup':
+        this.scrollDetail(-1, true);
+        break;
+      case 'pgdown':
+        this.scrollDetail(1, true);
+        break;
       case 'esc':
         this.state.screen = 'main';
         this.state.detail = null;
@@ -1785,6 +1802,14 @@ export class TuiApp {
         this.quit();
         break;
     }
+  }
+
+  /** Fait défiler la fiche : d'une page au clavier, d'une rangée à la molette. */
+  private scrollDetail(direction: -1 | 1, page = false): void {
+    const { cols, rows } = terminalSize();
+    const body = detailBody(this.state, cols, rows);
+    const step = page ? Math.max(1, body.view - 1) : 1;
+    this.state.detailScroll = clamp(body.offset + direction * step, 0, body.max);
   }
 
   private handleTokens(key: string): void {
@@ -2261,6 +2286,7 @@ export class TuiApp {
     void this.act(async () => {
       this.state.detail = await this.client.get(item.name);
       this.state.revealed = false;
+      this.state.detailScroll = 0;
       this.state.screen = 'detail';
     });
   }
@@ -2277,6 +2303,7 @@ export class TuiApp {
     void this.act(async () => {
       this.state.detail = await this.client.get(item.name);
       this.state.revealed = false;
+      this.state.detailScroll = 0;
     });
   }
 

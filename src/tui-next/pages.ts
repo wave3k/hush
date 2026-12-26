@@ -64,7 +64,8 @@ export function tokens(p: Painter, state: State, now: number, zones: Zone[]): vo
     const bg = row(p, zones, y, index, index === selected);
     const alive = token.status === 'actif';
     p.put(2 + shift, y, alive ? '●' : '○', alive ? 'green' : 'dim', { bg });
-    p.put(4 + shift, y, safeText(token.name), alive ? 'bright' : 'dim', { bg, max: 20 });
+    // La jauge commence à « cols - 34 » : le nom s'arrête une colonne avant.
+    p.put(4 + shift, y, safeText(token.name), alive ? 'bright' : 'dim', { bg, max: Math.min(20, p.cols - 39 - shift) });
     if (wide) p.put(26, y, scope(token), 'dim', { bg, max: p.cols - 26 - 36 });
     // Temps restant : la jauge fond jusqu'à l'échéance.
     const total = Math.max(1, token.expires_at - token.created_at);

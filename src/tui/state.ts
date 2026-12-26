@@ -296,6 +296,10 @@ export interface ViewState {
   modal: Modal | null;
   toast: Toast | null;
   busy: boolean;
+  /** La liste du coffre ouvert : vide tant qu'elle n'est pas lue, ce n'est pas « aucun secret ». */
+  list: 'pending' | 'ready' | 'failed';
+  /** Première rangée visible de la fiche d'un secret, quand elle ne tient pas. */
+  detailScroll: number;
   spinner: number;
   quit: boolean;
 }
@@ -341,6 +345,8 @@ export const initialViewState = (): ViewState => ({
   modal: null,
   toast: null,
   busy: false,
+  list: 'pending',
+  detailScroll: 0,
   spinner: 0,
   quit: false,
 });

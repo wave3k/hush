@@ -1098,7 +1098,7 @@ describe('finitions', () => {
     expect(actionLine).not.toMatch(/[a-zà-ÿ]\+\d/);
     // La note ne tient pas : elle est signalée, et aucune métadonnée n'a été
     // écrasée pour lui faire de la place.
-    expect(text).toContain('notes hors champ');
+    expect(text).toContain('lignes de plus · PgDn');
     expect(text).toContain('ID');
   });
 
@@ -1588,7 +1588,7 @@ describe('exploration live : états vides et libellés', () => {
       username: 'enzo',
       url: 'https://github.com',
       value: 'gl-secret',
-      notes: 'L1\nL2\nL3\nL4\nL5\nL6\nL7',
+      notes: 'L1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\nL9\nL10\nL11\nL12',
       created_at: now - 10_000,
     };
     const text = stripAnsi(renderView(unlockedState({ screen: 'detail', detail }), 80, 24));
@@ -1609,7 +1609,7 @@ describe('exploration live : états vides et libellés', () => {
     const text = stripAnsi(renderView(unlockedState({ screen: 'detail', detail }), 56, 15));
     expect(text).toContain('ID');
     expect(text).toContain(detail.id);
-    expect(text).toContain('notes hors champ');
+    expect(text).toContain('lignes de plus · PgDn');
   });
 
   // Régression : la touche disait `g révélé` dans les deux états.
@@ -1822,5 +1822,84 @@ describe('saisie longue et tags existants', () => {
     expect(text).toContain('Sensibles');
     expect(text).toContain('non');
     expect(text).toContain('mots de passe');
+  });
+});
+
+describe('textes lisibles et dans le cadre', () => {
+  const words = 'pause kitten vehicle juice connect scheme turtle ladder orbit meadow violin glacier';
+  const shown = (state: ViewState, cols = 80, rows = 24): string[] => stripAnsi(renderView(state, cols, rows)).split(/\r?\n/);
+  const flat = (lines: string[]): string => lines.join(' ').replace(/[│\s]+/g, ' ');
+  const long: ItemFull = {
+    ...summaries[0]!,
+    username: 'enzo',
+    url: null,
+    value: Array.from({ length: 26 }, (_, i) => `ligne ${i + 1} de la clé`).join('\n'),
+    notes: 'Première note.\nDernière note.',
+    created_at: now,
+  };
+
+  test('toutes les cellules ont leur fond : lisible sur un terminal clair', () => {
+    for (const run of renderView(unlockedState(), 80, 24).split('\x1b[0m')) {
+      if (!run.replace(/\x1b\[[0-9;]*m|[\r\n]/g, '')) continue;
+      expect(run).toContain('\x1b[38;');
+      expect(run).toContain('\x1b[48;');
+    }
+  });
+
+  test('une valeur longue et ses notes se lisent en entier en faisant défiler', () => {
+    const state = unlockedState({ screen: 'detail', detail: long, revealed: true });
+    const top = shown(state).join('\n');
+    expect(top).toContain('ligne 1 de la clé');
+    expect(top).toMatch(/… \d+ lignes de plus · PgDn/);
+    const bottom = shown({ ...state, detailScroll: 999 }).join('\n');
+    expect(bottom).toContain('ligne 26 de la clé');
+    expect(bottom).toContain('Dernière note.');
+    expect(bottom).toContain('PgUp');
+  });
+
+  test('le formulaire de jeton suit le champ choisi à 56 × 15', () => {
+    const state = unlockedState({ screen: 'tokens', modal: { kind: 'token-create', focus: 6, fields: emptyTokenDraft() } });
+    const lines = shown(state, 56, 15);
+    expect(lines.some((line) => line.includes('▎ Sensibles'))).toBe(true);
+    expect(lines.join('\n')).toContain('7/7');
+    expect(lines.find((line) => line.includes('←→ choisir'))).toContain('esc annuler');
+  });
+
+  test('la présentation du premier lancement n’est pas coupée', () => {
+    for (const [cols, rows] of [[80, 24], [56, 15]] as const) {
+      const state = unlockedState({ screen: 'onboarding', unlocked: false, setup: { ...initialViewState().setup, step: 'intro' } });
+      const text = flat(shown(state, cols, rows));
+      expect(text).toContain('nombre d’usages.');
+      expect(text).toContain('Tu peux tout relire.');
+      expect(text).not.toContain('…');
+    }
+  });
+
+  test('les aides restent dans le cadre', () => {
+    const devices = shown(unlockedState({ screen: 'clients' }), 56, 15);
+    expect(devices.join('\n')).toContain('hush connect');
+    for (const line of devices.slice(3, -1)) expect(line.endsWith('│')).toBe(true);
+    for (const [cols, rows] of [[80, 24], [56, 15]] as const) {
+      const rename = shown(unlockedState({ screen: 'contexts', modal: { kind: 'rename', from: 'vps', input: 'vps' } }), cols, rows);
+      expect(flat(rename)).toContain('ne change pas.');
+      expect(rename.find((line) => line.includes('↵ renommer'))).not.toContain('change');
+    }
+  });
+
+  test('la fin du code d’appairage reste visible pendant la saisie', () => {
+    const modal = shown(unlockedState({ screen: 'contexts', modal: { kind: 'connect', step: 'code', host: 'h', code: words } }));
+    expect(modal.join('\n')).toContain('glacier▌');
+    const setup = { ...initialViewState().setup, step: 'connect' as const, connectStep: 'code' as const, code: words };
+    expect(shown(unlockedState({ screen: 'onboarding', setup })).join('\n')).toContain('glacier▌');
+  });
+
+  test('un coffre pas encore lu ne se dit pas vide', () => {
+    const loading = shown(unlockedState({ items: [], trash: [], tags: [], list: 'pending', remote: true })).join('\n');
+    expect(loading).toContain('lecture du coffre…');
+    expect(loading).not.toContain('aucun secret');
+    expect(loading).not.toMatch(/Tous\s+0/);
+    const failed = shown(unlockedState({ items: [], trash: [], tags: [], list: 'failed' })).join('\n');
+    expect(failed).toContain('lecture du coffre impossible');
+    expect(failed).toContain('r pour réessayer');
   });
 });

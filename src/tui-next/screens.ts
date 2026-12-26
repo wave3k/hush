@@ -5,7 +5,7 @@ import { relativeTime, formatDate } from '../output.ts';
 import { safeLines, safeText } from '../text.ts';
 import { padEnd, truncate, width, wrap } from '../tui/canvas.ts';
 import { MIN_COLS, MIN_ROWS } from '../tui/screens.ts';
-import { dealt, slideIn, windowStart, wrapHard, takeWidth, type Zone } from './layout.ts';
+import { dealt, detailSheet, slideIn, windowStart, takeWidth, type Zone } from './layout.ts';
 import { drawModal } from './modals.ts';
 import { folders, inTrash, PAGES, visible, type Detail, type Page, type State } from './model.ts';
 import { audit, devices, settings, tokens } from './pages.ts';
@@ -59,9 +59,15 @@ function header(p: Painter, state: State, now: number, zones: Zone[]): void {
   const seconds = state.expiresInSeconds;
   const clock = seconds === null ? '' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const count = state.waiting || state.later.size;
-  const waiting = count ? `● ${t('{n} en attente · v', { n: count })}  ` : '';
-  const right = `${waiting}${safeText(state.context)}  ${clock}`;
-  if (x + width(right) + 1 < p.cols) p.put(p.cols - width(right) - 1, 0, right, count ? 'amber' : 'dim');
+  const context = safeText(state.context);
+  const waiting = count ? `● ${t('{n} en attente · v', { n: count })}` : '';
+  // Du plus complet au plus court : on garde le premier qui tient. Une demande
+  // en attente part en dernier, sinon elle expire sans avoir été vue.
+  const candidates = count
+    ? [`${waiting}  ${context}  ${clock}`, `${waiting}  ${clock}`, waiting, `● ${count} · v`, `● ${count}`]
+    : [`${context}  ${clock}`, clock];
+  const right = candidates.find((text) => text && x + width(text) + 1 < p.cols);
+  if (right) p.put(p.cols - width(right) - 1, 0, right, count ? 'amber' : 'dim');
 
   // Le trait sous l'onglet actif glisse d'une page à l'autre.
   p.put(0, 1, '─'.repeat(p.cols), 'border');
@@ -163,62 +169,39 @@ function secrets(p: Painter, state: State, now: number, zones: Zone[]): void {
 
 /** La fiche d'un secret : la valeur reste sous une barre jusqu'à « g ». */
 function detail(p: Painter, state: State, entry: Detail, now: number): void {
-  const w = Math.min(76, p.cols - 4);
+  const { w, h, inner, span, lines, view, offset, max } = detailSheet(entry, p.cols, p.rows);
   const x = Math.floor((p.cols - w) / 2) + slideIn(state, now);
-  const inner = w - 6;
-  const { summary, full } = entry;
-  const span = inner - 13;
-  const lines = full && entry.revealedAt !== null
-    ? safeLines(full.value).split('\n').flatMap((line) => (line ? wrapHard(line, span) : ['']))
-    : [''];
-  const shownFields = [full?.username, full?.url, summary.tags.length, true, full?.notes].filter(Boolean).length;
-  // La fiche prend la hauteur de ce qu'elle contient.
-  const h = Math.min(p.rows - 4, 5 + shownFields + lines.length + 1);
+  const { summary } = entry;
   p.box(x, 2, w, h);
   const put = (dx: number, dy: number, text: string, tone: Color, bold = false): number =>
     p.put(x + 3 + dx, 2 + dy, text, tone, { bg: 'panel', bold, max: inner - dx });
 
   put(0, 1, icon(summary.type), 'accent');
-  put(2, 1, safeText(summary.name), 'bright', true);
-  put(Math.max(0, inner - width(summary.type)), 1, safeText(summary.type), 'dim');
+  const typeAt = Math.max(0, inner - width(summary.type));
+  p.put(x + 5, 3, safeText(summary.name), 'bright', { bg: 'panel', bold: true, max: typeAt - 3 });
+  put(typeAt, 1, safeText(summary.type), 'dim');
   put(0, 2, '─'.repeat(inner), 'border');
-
-  const fields: Array<[string, string]> = [
-    [t('Identifiant'), full?.username ?? ''],
-    ['URL', full?.url ?? ''],
-    [t('Tags'), summary.tags.map((tag) => `#${tag}`).join(' ')],
-    [t('Modifié'), `${formatDate(summary.updated_at)} · ${relativeTime(summary.updated_at)}`],
-    [t('Notes'), full?.notes ?? ''],
-  ];
-  let y = 3;
-  for (const [label, value] of fields) {
-    if (!value) continue;
-    put(0, y, label, 'dim');
-    put(13, y, safeText(value), 'text');
-    y += 1;
+  if (max > 0) {
+    const below = max - offset;
+    const hint = below > 0 ? ` ${t('… {n} de plus', { n: below })} · ↓ ` : ' ↑ ';
+    put(inner - width(hint), 2, hint, 'amber');
   }
 
-  y += 1;
-  put(0, y, t('Valeur'), 'dim');
-  const room = Math.max(1, h - y - 2);
-  if (!full) {
-    put(13, y, `${spinner(now)} ${t('lecture du coffre…')}`, 'dim');
-    return;
-  }
-  if (entry.revealedAt === null) {
+  const lift = entry.revealedAt === null ? 0 : progress(entry.revealedAt, DURATION.reveal, now);
+  lines.slice(offset, offset + view).forEach((line, row) => {
+    const y = 3 + row;
+    if (line.label) put(0, y, line.label, 'dim');
+    if (line.kind === 'loading') put(13, y, `${spinner(now)} ${line.text}`, 'dim');
     // Longueur fixe : la barre ne dit rien de la valeur.
-    put(13, y, '█'.repeat(Math.min(24, span)), 'accent');
-    return;
-  }
-  const lift = progress(entry.revealedAt, DURATION.reveal, now);
-  lines.slice(0, room).forEach((line, row) => {
-    const shown = Math.round(lift * span);
-    const clear = takeWidth(line, shown);
-    const end = put(13, y + row, clear, 'bright', true);
-    const rest = Math.min(Math.max(0, width(line) - width(clear)), x + 3 + inner - end);
-    if (rest > 0) p.put(end, 2 + y + row, '█'.repeat(rest), 'accent', { bg: 'panel' });
+    else if (line.kind === 'hidden') put(13, y, '█'.repeat(Math.min(24, span)), 'accent');
+    else if (line.kind === 'text') put(13, y, line.text, 'text');
+    else {
+      const clear = takeWidth(line.text, Math.round(lift * span));
+      const end = put(13, y, clear, 'bright', true);
+      const rest = Math.min(Math.max(0, width(line.text) - width(clear)), x + 3 + inner - end);
+      if (rest > 0) p.put(end, 2 + y, '█'.repeat(rest), 'accent', { bg: 'panel' });
+    }
   });
-  if (lines.length > room) put(13, y + room, t('… {n} de plus', { n: lines.length - room }), 'amber');
 }
 
 /** Le cadenas : l'anse se soulève à l'ouverture. */
