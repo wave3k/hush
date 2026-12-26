@@ -39,8 +39,8 @@ it now decides the language of the terminal interfaces too.
 - TUI next: confirmations accept `y` as well as `o`, and show `y` in English (#45).
 - TUI next: under the minimum terminal size, keys and pastes are ignored (only
   lock and quit work), so nothing can be confirmed blind (#61).
-- Windows: unlocking no longer fails when another program, such as an antivirus,
-  briefly holds the file that counts password attempts.
+- Windows: unlocking tries again for a quarter of a second when the file that
+  counts password attempts is busy, instead of failing at once.
 
 ### Documentation
 
