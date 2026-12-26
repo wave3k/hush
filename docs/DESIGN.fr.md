@@ -817,7 +817,8 @@ prévue.
 - `hush restore-backup <fichier>` : vérifie la sauvegarde, ferme la session,
   garde le coffre actuel à côté (`vault.db.avant-restauration-…`), puis le
   remplace. Marche aussi sur une machine neuve. La restauration est consignée
-  dans le journal du coffre restauré.
+  dans le journal du coffre restauré. Un coffre abîmé est gardé tel quel sous ce
+  nom ; pendant un délai après des mots de passe faux, rien n'est remplacé.
 - Après une restauration, un jeton révoqué **après** la sauvegarde redevient
   valable : Hush liste les jetons actifs pour qu'on les révoque.
 - Mot de passe oublié **et** coffre perdu : `restore-backup` exige le mot de

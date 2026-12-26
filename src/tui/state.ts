@@ -139,7 +139,7 @@ export type Modal =
       sensitiveCovered?: boolean;
     }
   | { kind: 'invite'; words: string[]; expiresAt: number }
-  | { kind: 'recovery'; words: string[]; fingerprint: string; keep?: boolean }
+  | { kind: 'recovery'; words: string[]; fingerprint: string; openedAt: number }
   | { kind: 'init'; password: string; confirm: string; focus: 0 | 1; error?: string }
   | {
       kind: 'connect';
@@ -538,6 +538,9 @@ export const requestModal = (request: AccessRequest): Extract<Modal, { kind: 're
  * train d'être tapé ne compte. Et seul « o » accorde — jamais Entrée.
  */
 export const REQUEST_ARM_MS = 1500;
+
+/** La clé de secours ne se ferme qu’avec « n », et pas avant ce délai. */
+export const RECOVERY_ARM_MS = 500;
 
 /**
  * Deux vues de la même demande montrent-elles le même périmètre ? `matches` et

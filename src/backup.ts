@@ -49,6 +49,8 @@ export interface BackupResult extends BackupCheck {
 export interface RestoreResult extends BackupCheck {
   /** Copie du coffre remplacé, gardée par précaution. */
   previous: string;
+  /** Le coffre remplacé ne se lisait plus : ses fichiers sont gardés tels quels. */
+  previous_unreadable: boolean;
   /** Jetons redevenus actifs : révoqués après la sauvegarde, ils revivent. */
   active_tokens: TokenSummary[];
 }
@@ -172,10 +174,43 @@ export async function verifyBackup(path: string, password: string): Promise<Back
   }
 }
 
+/** SQLite ne reconnaît plus le fichier. Un disque plein ou un verrou n'en font pas partie. */
+function isDamaged(error: unknown): boolean {
+  const code = String((error as { code?: unknown } | null)?.code ?? '');
+  return code === 'SQLITE_NOTADB' || code.startsWith('SQLITE_CORRUPT');
+}
+
+/**
+ * Ouvre la copie entrante là où elle sera installée : le délai posé après des mots
+ * de passe faux est celui du vrai dossier, la mise à niveau et l'entrée de journal
+ * sont écrites, et rien de tout cela ne peut plus échouer après le remplacement.
+ */
+async function prepareIncoming(incoming: string, password: string, source: string): Promise<TokenSummary[]> {
+  const db = openDb(incoming);
+  try {
+    const ctx = await unlockVault(db, incoming, password);
+    try {
+      appendAudit(db, { actor: { kind: 'local' }, action: 'restore-backup', outcome: 'ok', detail: source }, ctx);
+      const activeTokens = listTokensFull(ctx)
+        .map(describeToken)
+        .filter((token) => token.status === 'actif');
+      // Le fichier va être renommé seul : tout doit être dedans, rien dans un -wal.
+      const mode = db.query<{ journal_mode: string }, []>('PRAGMA journal_mode = DELETE').get()?.journal_mode;
+      if (mode !== 'delete') throw new HushError(t('la copie à installer est restée ouverte — restauration annulée'));
+      return activeTokens;
+    } finally {
+      ctx.vmk.fill(0);
+    }
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Remplace le coffre par une sauvegarde vérifiée. Le coffre actuel est d'abord
- * copié à côté (« vault.db.avant-restauration-… »), puis la restauration est
- * consignée dans le journal du coffre restauré. Le démon doit être arrêté.
+ * copié à côté (« vault.db.avant-restauration-… »), ou renommé tel quel s'il est
+ * abîmé. La restauration est consignée dans le journal du coffre restauré. Le
+ * démon doit être arrêté.
  */
 export async function restoreBackup(vaultFile: string, backup: string, password: string): Promise<RestoreResult> {
   const target = resolve(vaultFile);
@@ -191,77 +226,78 @@ export async function restoreBackup(vaultFile: string, backup: string, password:
   // change entre-temps.
   const incoming = `${target}.restauration`;
   refuseSymlink(incoming, t('le fichier temporaire de restauration'));
-  copyFileSync(source, incoming);
-  try {
-    chmodSync(incoming, 0o600);
-  } catch {
-    /* systèmes sans permissions POSIX */
-  }
+  const discard = (): void => {
+    for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(incoming + suffix, { force: true });
+  };
+  // Un reste d'une restauration interrompue s'appliquerait à la nouvelle copie.
+  discard();
+
   let check: BackupCheck;
-  try {
-    check = { ...(await verifyBackup(incoming, password)), path: source };
-  } catch (error) {
-    rmSync(incoming, { force: true });
-    throw error;
-  }
-  if (!check.healthy) {
-    rmSync(incoming, { force: true });
-    throw new HushError(t('la sauvegarde ne passe pas la vérification — restauration annulée'));
-  }
-
+  let activeTokens: TokenSummary[];
   let previous = '';
-  if (existsSync(target)) {
-    previous = `${target}.avant-restauration-${stamp()}`;
-    const current = openDb(target, { allowNewer: true });
-    try {
-      snapshot(current, previous);
-    } finally {
-      current.close();
-    }
-  }
-
-  // Remplacement : on écarte d'abord l'ancien fichier sous un autre nom, puis
-  // on supprime son WAL/SHM (un WAL périmé appliqué au nouveau fichier le
-  // corromprait), puis on installe le nouveau. Chaque étape est atomique, et un
-  // arrêt au milieu laisse l'ancien coffre intact sous `<coffre>.remplace-<pid>`
-  // (à renommer à la main) plutôt qu'amputé de son WAL.
-  const aside = `${target}.remplace-${process.pid}`;
-  if (existsSync(target)) renameSync(target, aside);
+  let unreadable = false;
   try {
-    for (const suffix of ['-wal', '-shm']) {
-      if (existsSync(target + suffix)) unlinkSync(target + suffix);
+    copyFileSync(source, incoming);
+    try {
+      chmodSync(incoming, 0o600);
+    } catch {
+      /* systèmes sans permissions POSIX */
     }
-    renameSync(incoming, target);
+    check = { ...(await verifyBackup(incoming, password)), path: source };
+    if (!check.healthy) throw new HushError(t('la sauvegarde ne passe pas la vérification — restauration annulée'));
+    activeTokens = await prepareIncoming(incoming, password, source);
+
+    if (existsSync(target)) {
+      previous = `${target}.avant-restauration-${stamp()}`;
+      try {
+        const current = openDb(target, { allowNewer: true });
+        try {
+          snapshot(current, previous);
+        } finally {
+          current.close();
+        }
+      } catch (error) {
+        // Un coffre abîmé est justement ce qu'on vient remplacer.
+        if (!isDamaged(error)) throw error;
+        rmSync(previous, { force: true });
+        unreadable = true;
+      }
+    }
+
+    // Remplacement : on écarte d'abord l'ancien fichier sous un autre nom, puis
+    // son WAL/SHM (un WAL périmé appliqué au nouveau fichier le corromprait),
+    // puis on installe le nouveau. Chaque étape est atomique, et un arrêt au
+    // milieu laisse l'ancien coffre intact sous `<coffre>.remplace-<pid>` (à
+    // renommer à la main) plutôt qu'amputé de son WAL. Illisible, l'ancien va
+    // directement sous son nom définitif, WAL et SHM compris.
+    const aside = unreadable ? previous : `${target}.remplace-${process.pid}`;
+    const moved: string[] = [];
+    if (existsSync(target)) renameSync(target, aside);
+    try {
+      for (const suffix of ['-wal', '-shm']) {
+        if (!existsSync(target + suffix)) continue;
+        if (unreadable) {
+          renameSync(target + suffix, aside + suffix);
+          moved.push(suffix);
+        } else unlinkSync(target + suffix);
+      }
+      renameSync(incoming, target);
+    } catch (error) {
+      // Rien n'est perdu : l'ancien coffre est intact sous `aside`.
+      if (!existsSync(target) && existsSync(aside)) renameSync(aside, target);
+      for (const suffix of moved) renameSync(aside + suffix, target + suffix);
+      throw error;
+    }
+    if (!unreadable && existsSync(aside)) rmSync(aside, { force: true });
   } catch (error) {
-    // Rien n'est perdu : l'ancien coffre est intact sous `aside`.
-    if (!existsSync(target) && existsSync(aside)) renameSync(aside, target);
-    rmSync(incoming, { force: true });
+    discard();
     throw error;
   }
-  if (existsSync(aside)) rmSync(aside, { force: true });
   try {
     chmodSync(target, 0o600);
   } catch {
     /* systèmes sans permissions POSIX */
   }
 
-  const db = openDb(target);
-  try {
-    const ctx = await unlockVault(db, target, password);
-    try {
-      appendAudit(
-        db,
-        { actor: { kind: 'local' }, action: 'restore-backup', outcome: 'ok', detail: resolve(backup) },
-        ctx,
-      );
-      const activeTokens = listTokensFull(ctx)
-        .map(describeToken)
-        .filter((token) => token.status === 'actif');
-      return { ...check, previous, active_tokens: activeTokens };
-    } finally {
-      ctx.vmk.fill(0);
-    }
-  } finally {
-    db.close();
-  }
+  return { ...check, previous, previous_unreadable: unreadable, active_tokens: activeTokens };
 }

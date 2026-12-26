@@ -73,6 +73,16 @@ function unlockedState(overrides: Partial<ViewState> = {}): ViewState {
 }
 
 describe('parseKeys', () => {
+  test('une séquence inconnue est ignorée en entier, jamais lue comme Échap', () => {
+    // Ctrl+← , Maj+↑ , F1, F5, F1 de la console Linux, Ctrl+Suppr.
+    for (const sequence of ['\x1b[1;5D', '\x1b[1;2A', '\x1bOP', '\x1b[15~', '\x1b[[A', '\x1b[3;5~']) {
+      expect([sequence, parseKeys(`a${sequence}b`)]).toEqual([sequence, ['a', 'b']]);
+      const events = parseInput(`a${sequence}b`);
+      expect([sequence, events.map((event) => event.value)]).toEqual([sequence, ['a', 'b']]);
+    }
+    expect(parseKeys('\x1bOA\x1b[1~')).toEqual(['up', 'home']);
+  });
+
   test('reconnaît les flèches et les touches de contrôle', () => {
     expect(parseKeys('\x1b[A\x1b[B\x1b[C\x1b[D')).toEqual(['up', 'down', 'right', 'left']);
     expect(parseKeys('\r')).toEqual(['enter']);
@@ -893,7 +903,7 @@ describe('modales adaptatives', () => {
 
   test('la clé de secours refuse de se couper à 56 × 15', () => {
     const secret = words(24);
-    const state = unlockedState({ modal: { kind: 'recovery', words: secret, fingerprint: 'abcd' } });
+    const state = unlockedState({ modal: { kind: 'recovery', words: secret, fingerprint: 'abcd', openedAt: now } });
     const text = stripAnsi(renderView(state, 56, 15));
 
     expect(recoveryFits(56, 15, secret)).toBe(false);
@@ -905,7 +915,7 @@ describe('modales adaptatives', () => {
 
   test('la clé de secours est entière à 120 × 38', () => {
     const secret = words(24);
-    const state = unlockedState({ modal: { kind: 'recovery', words: secret, fingerprint: 'abcd' } });
+    const state = unlockedState({ modal: { kind: 'recovery', words: secret, fingerprint: 'abcd', openedAt: now } });
     const text = stripAnsi(renderView(state, 120, 38));
 
     expect(recoveryFits(120, 38, secret)).toBe(true);
@@ -1338,7 +1348,7 @@ describe('verrouillage', () => {
     closeModal(state);
     expect(token.token).toBe('');
 
-    const recovery = { kind: 'recovery' as const, words: ['un', 'deux'], fingerprint: 'abcd' };
+    const recovery = { kind: 'recovery' as const, words: ['un', 'deux'], fingerprint: 'abcd', openedAt: now };
     state.modal = recovery;
     closeModal(state);
     expect(recovery.words).toEqual([]);

@@ -12,6 +12,13 @@ async function readAllStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/**
+ * Première ligne d'une entrée redirigée. Un fichier écrit sous Windows, ou un
+ * tube PowerShell, finit ses lignes par CRLF : le retour chariot ne fait pas
+ * partie du mot de passe.
+ */
+const firstLine = (text: string): string => text.split(/\r?\n/, 1)[0] ?? '';
+
 /** Comme readAllStdin, mais s'arrête au-delà de `max` octets (null : trop grand). */
 async function readAllStdinLimited(max: number): Promise<string | null> {
   const chunks: Buffer[] = [];
@@ -33,8 +40,7 @@ export { readAllStdin, readAllStdinLimited };
  */
 export async function promptHidden(label: string): Promise<string> {
   if (!process.stdin.isTTY) {
-    const text = await readAllStdin();
-    const line = text.split('\n')[0] ?? '';
+    const line = firstLine(await readAllStdin());
     if (!line) throw new HushError(t('aucune entrée sur stdin'));
     return line;
   }
@@ -82,8 +88,7 @@ export async function promptHidden(label: string): Promise<string> {
 /** Ligne simple avec écho, pour les confirmations. */
 export async function promptLine(label: string): Promise<string> {
   if (!process.stdin.isTTY) {
-    const text = await readAllStdin();
-    return (text.split('\n')[0] ?? '').trim();
+    return firstLine(await readAllStdin()).trim();
   }
   process.stderr.write(label);
   const stdin = process.stdin;
@@ -119,8 +124,7 @@ export async function resolvePassword(confirm = false): Promise<string> {
   if (fromEnv) return fromEnv;
 
   if (!process.stdin.isTTY) {
-    const text = await readAllStdin();
-    const line = text.split('\n')[0] ?? '';
+    const line = firstLine(await readAllStdin());
     if (!line) {
       throw new AuthError(
         t('accès refusé : ni session (HUSH_SESSION), ni jeton (HUSH_TOKEN), ni mot de passe — refus par défaut'),

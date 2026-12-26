@@ -46,6 +46,8 @@ import {
 import {
   contentKey,
   contentKeyById,
+  isItemType,
+  ITEM_TYPES,
   listItems,
   newContentKey,
   openVersion,
@@ -258,6 +260,8 @@ export interface TokenSummary {
   uses_left: number | null;
   last_used_at: number | null;
   status: TokenStatus;
+  /** Les tags couvrent-ils aussi les secrets sensibles ? Absent d’un serveur plus ancien. */
+  sensitive_ok?: boolean;
 }
 
 export const describeToken = (row: TokenRow): TokenSummary => ({
@@ -271,6 +275,7 @@ export const describeToken = (row: TokenRow): TokenSummary => ({
   uses_left: row.usesLeft,
   last_used_at: row.lastUsedAt,
   status: tokenStatus(row),
+  sensitive_ok: row.sensitiveOk === true,
 });
 
 export function tokenStatus(row: TokenRow, now = Date.now()): TokenStatus {
@@ -336,6 +341,11 @@ export function createToken(ctx: VaultContext, options: CreateTokenOptions): Cre
   };
   if (options.items.length > LIMITS.scopeItems) throw new HushError(t('au plus {scopeItems} items dans un périmètre', { scopeItems: LIMITS.scopeItems }));
   if (options.types.length > LIMITS.types) throw new HushError(t('au plus {types} types', { types: LIMITS.types }));
+  // Un type inconnu ne couvre rien : le jeton serait créé et ne lirait jamais.
+  const unknown = options.types.find((type) => !isItemType(type));
+  if (unknown !== undefined) {
+    throw new HushError(t('type inconnu « {type} ». Valeurs : {v}', { type: unknown, v: ITEM_TYPES.join(', ') }));
+  }
   if (options.tags.length === 0 && options.items.length === 0) {
     throw new HushError(t('un jeton doit avoir au moins un --tag ou un --item'));
   }
