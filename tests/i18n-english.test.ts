@@ -68,7 +68,7 @@ describe('anglais', () => {
       hush('clients'),
     ].join('\n');
     expect(output).toContain('Vault created');
-    for (const name of ['HUSH_LANG=en', 'HUSH_NEW_PASSWORD', 'HUSH_BACKUP_KEEP', 'hush daemon', '--keep-days', '--require', '--reason']) {
+    for (const name of ['HUSH_LANG=en', 'HUSH_NEW_PASSWORD', 'HUSH_BACKUP_KEEP', 'HUSH_MOTION', 'hush daemon', '--keep-days', '--require', '--reason']) {
       expect(output).toContain(name);
     }
     expect(french(output)).toEqual([]);

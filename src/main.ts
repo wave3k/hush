@@ -2756,6 +2756,7 @@ function cmdHelp(): void {
   ui.out(`    HUSH_BACKUP_DIR    ${t('dossier de backup auto (défaut : backups/ dans le dossier de données)')}`);
   ui.out(`    HUSH_BACKUP_KEEP   ${t('copies gardées par backup auto (défaut : 14)')}`);
   ui.out(`    HUSH_TUI           ${t('next : nouvelle interface, expérimentale (Linux x64)')}`);
+  ui.out(`    HUSH_MOTION        ${t('0 : pas d’animations dans la nouvelle interface')}`);
   ui.out();
   ui.out(`  ${ui.dim(t('Codes de sortie : 0 succès · 1 erreur · 2 refus d’autorisation'))}`);
   ui.out();
