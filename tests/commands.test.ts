@@ -204,6 +204,21 @@ describe.skipIf(WINDOWS)('hush_exec', () => {
   }, 20_000);
 });
 
+describe.skipIf(!WINDOWS)('hush_exec sous Windows', () => {
+  test('un sous-processus resté après la commande est arrêté au délai', async () => {
+    // « detached » : le sous-processus sort du job de Bun et survit à son parent.
+    const script =
+      "const c = Bun.spawn([process.execPath, '-e', 'await Bun.sleep(30000)'], " +
+      "{ detached: true, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' }); c.unref(); console.log(c.pid);";
+    const result = await runCaptured({ command: [process.execPath, '-e', script], value: 'valeur-secrete', envName: 'CLE', timeoutMs: 5000 });
+    expect(result.timedOut).toBe(true);
+    const pid = Number(result.stdout.trim());
+    expect(pid).toBeGreaterThan(1);
+    await Bun.sleep(500);
+    expect(() => process.kill(pid, 0)).toThrow();
+  }, 30_000);
+});
+
 test('le binaire compilé se reconnaît sur chaque plateforme', () => {
   expect(isCompiled('/$bunfs/root/hush')).toBe(true);
   expect(isCompiled('B:/~BUN/root/hush.exe')).toBe(true);

@@ -10,6 +10,7 @@
 import { constants } from 'node:os';
 import { t } from './i18n.ts';
 import { HushError } from './errors.ts';
+import { createJob } from './winjob.ts';
 
 /** Une valeur secrète ne doit pas pouvoir détourner l'exécution de la commande. */
 const RESERVED = /^(PATH|HOME|SHELL|IFS|ENV|BASH_ENV|NODE_OPTIONS|PYTHONPATH|LD_.*|DYLD_.*|HUSH_.*|COLDVAULT_.*)$/;
@@ -139,40 +140,53 @@ export interface CaptureOptions extends ExecOptions {
 /** Temps laissé aux tubes pour se vider après l'arrêt, avant de cesser de lire. */
 const KILL_GRACE_MS = 500;
 
-/**
- * Arrête la commande et ses sous-processus. Tuer le seul fils direct laisse un
- * « sh -c » ou un « npm run » continuer, secret en main, et garder les tubes
- * ouverts. Le fils est chef de son groupe (« detached ») : on vise le groupe.
- */
-function killTree(pid: number): void {
-  try {
-    if (process.platform === 'win32') {
-      Bun.spawnSync(['taskkill', '/pid', String(pid), '/t', '/f'], { stdout: 'ignore', stderr: 'ignore' });
-    } else {
-      process.kill(-pid, 'SIGKILL');
-    }
-  } catch {
-    /* plus personne dans le groupe */
-  }
+/** La commande et tout ce qu'elle a lancé. */
+interface ProcessTree {
+  kill(): void;
+  /** La commande a fini d'elle-même : on cesse de la suivre sans rien arrêter. */
+  release(): void;
 }
 
-/** Groupes en cours : hors du nôtre, un signal reçu ne les atteint plus tout seul. */
-const running = new Set<number>();
+/**
+ * Tuer le seul fils direct laisse un « sh -c » ou un « npm run » continuer, secret
+ * en main, et garder les tubes ouverts. Ailleurs que sous Windows, le fils est chef
+ * de son groupe (« detached ») : on vise le groupe. Sous Windows, un job.
+ */
+function processTree(pid: number): ProcessTree {
+  const job = process.platform === 'win32' ? createJob(pid) : null;
+  return {
+    kill: () => {
+      try {
+        if (process.platform !== 'win32') process.kill(-pid, 'SIGKILL');
+        else if (!job?.terminate()) {
+          Bun.spawnSync(['taskkill', '/pid', String(pid), '/t', '/f'], { stdout: 'ignore', stderr: 'ignore' });
+        }
+      } catch {
+        /* plus personne à arrêter */
+      }
+    },
+    release: () => job?.release(),
+  };
+}
+
+/** Commandes en cours : hors de notre groupe, un signal reçu ne les atteint plus tout seul. */
+const running = new Set<ProcessTree>();
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
 function stopRunning(signal: NodeJS.Signals): void {
-  for (const pid of running) killTree(pid);
+  for (const tree of running) tree.kill();
   running.clear();
   for (const each of STOP_SIGNALS) process.off(each, stopRunning);
   // Sans autre écouteur, le signal reprend son effet par défaut.
   if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
 }
 
-function track(pid: number): () => void {
+function track(tree: ProcessTree): () => void {
   if (running.size === 0) for (const signal of STOP_SIGNALS) process.on(signal, stopRunning);
-  running.add(pid);
+  running.add(tree);
   return () => {
-    running.delete(pid);
+    tree.release();
+    running.delete(tree);
     if (running.size === 0) for (const signal of STOP_SIGNALS) process.off(signal, stopRunning);
   };
 }
@@ -208,11 +222,12 @@ export async function runCaptured({ command, value, envName, timeoutMs }: Captur
 
   let timedOut = false;
   let overflow = false;
-  const untrack = track(child.pid);
+  const tree = processTree(child.pid);
+  const untrack = track(tree);
   const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
   let grace: ReturnType<typeof setTimeout> | undefined;
   const stop = (): void => {
-    killTree(child.pid);
+    tree.kill();
     // Un sous-processus sorti du groupe peut tenir les tubes : on n'attend pas.
     grace ??= setTimeout(() => {
       for (const reader of readers) void reader.cancel().catch(() => {});

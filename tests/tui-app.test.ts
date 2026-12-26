@@ -778,4 +778,32 @@ describe('TuiApp : écrans des coffres, des appareils et des demandes', () => {
     expect(inner.state.modal?.kind).toBe('request');
     expect(inner.dismissedRequests.size).toBe(0);
   });
+
+  test('après « plus tard », la demande suivante s’ouvre sans attendre', async () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app) as Internals & {
+      client: unknown;
+      refreshStatus(): Promise<void>;
+    };
+    inner.state.unlocked = true;
+    const request = (id: string) => ({
+      id, kind: 'item', target: 'openai', reason: 'test', requester: 'agent',
+      created_at: Date.now(), expires_at: Date.now() + 600_000, status: 'pending', decided_at: null,
+      token: null, matches: 1, sensitive: [], digest: 'empreinte',
+    });
+    inner.client = {
+      status: async () => ({ running: true, unlocked: true, pending_requests: 2 }),
+      // La plus récente d'abord, comme le coffre.
+      requests: async () => [request('seconde'), request('premiere')],
+    };
+    const opened = async (): Promise<string | undefined> => {
+      await inner.refreshStatus();
+      await Bun.sleep(0);
+      return inner.state.modal?.kind === 'request' ? inner.state.modal.request.id : undefined;
+    };
+
+    expect(await opened()).toBe('premiere');
+    withSize(120, 30, () => inner.handleKey('esc'));
+    expect(await opened()).toBe('seconde');
+  });
 });
