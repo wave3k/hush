@@ -184,6 +184,29 @@ describe('restauration', () => {
     restored.db.close();
   });
 
+  test('une copie gardée du même nom n’est ni écrasée ni effacée', async () => {
+    const { home, ctx } = await setup();
+    const dest = join(home, 'b.db');
+    createBackup(ctx, dest, LOCAL);
+    ctx.db.close();
+    writeFileSync(ctx.path, Buffer.alloc(8192, 0x5a));
+    rmSync(`${ctx.path}-wal`, { force: true });
+    rmSync(`${ctx.path}-shm`, { force: true });
+    // Une copie d'une restauration précédente, pour chacune des secondes à venir.
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    const earlier = Array.from({ length: 60 }, (_, second) => {
+      const d = new Date(Date.now() + second * 1000);
+      return `${ctx.path}.avant-restauration-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+    });
+    for (const file of earlier) writeFileSync(file, 'copie précédente');
+
+    const result = await restoreBackup(ctx.path, dest, PASSWORD);
+
+    expect(result.previous).toMatch(/-2$/);
+    expect(readFileSync(result.previous)[0]).toBe(0x5a);
+    for (const file of earlier) expect(readFileSync(file, 'utf8')).toBe('copie précédente');
+  });
+
   test('pendant un délai après des mots de passe faux, rien n’est remplacé', async () => {
     const { home, ctx } = await setup();
     const dest = join(home, 'b.db');

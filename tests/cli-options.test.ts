@@ -48,6 +48,9 @@ describe('options', () => {
     expect(() => checkArguments(null, [], { contxt: 'vps' })).toThrow(/--context\s\?/);
     expect(() => checkArguments('nimporte', [], { quoi: true })).not.toThrow();
     expect(() => checkArguments('constructor', [], { quoi: true })).not.toThrow();
+    expect(() => checkArguments('backup', ['auto'], { keep: '3' })).not.toThrow();
+    expect(() => checkArguments('backup', [], { keep: '3' })).toThrow(/--keep/);
+    expect(() => checkArguments('backup', ['verify', 'b.db'], { keep: '3' })).toThrow(/--keep/);
   });
 
   test('une faute de frappe ne crée pas un jeton plus large', async () => {

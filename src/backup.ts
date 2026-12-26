@@ -60,6 +60,17 @@ const stamp = (date = new Date()): string => {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 };
 
+/** Fichiers que SQLite pose à côté d'une base et rejoue à l'ouverture suivante. */
+const SIDECARS = ['-wal', '-shm', '-journal'];
+
+/** Nom libre pour la copie de l'ancien coffre : deux restaurations dans la même seconde n'en perdent aucune. */
+function freeName(base: string): string {
+  const taken = (name: string): boolean => ['', ...SIDECARS].some((suffix) => existsSync(name + suffix));
+  let name = base;
+  for (let n = 2; taken(name); n += 1) name = `${base}-${n}`;
+  return name;
+}
+
 export const defaultBackupPath = (home: string): string => join(home, 'backups', `hush-${stamp()}.db`);
 
 /** Instantané cohérent du coffre ouvert, hors transaction (SQLite l'exige). */
@@ -227,7 +238,7 @@ export async function restoreBackup(vaultFile: string, backup: string, password:
   const incoming = `${target}.restauration`;
   refuseSymlink(incoming, t('le fichier temporaire de restauration'));
   const discard = (): void => {
-    for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(incoming + suffix, { force: true });
+    for (const suffix of ['', ...SIDECARS]) rmSync(incoming + suffix, { force: true });
   };
   // Un reste d'une restauration interrompue s'appliquerait à la nouvelle copie.
   discard();
@@ -248,7 +259,7 @@ export async function restoreBackup(vaultFile: string, backup: string, password:
     activeTokens = await prepareIncoming(incoming, password, source);
 
     if (existsSync(target)) {
-      previous = `${target}.avant-restauration-${stamp()}`;
+      previous = freeName(`${target}.avant-restauration-${stamp()}`);
       try {
         const current = openDb(target, { allowNewer: true });
         try {
@@ -265,16 +276,17 @@ export async function restoreBackup(vaultFile: string, backup: string, password:
     }
 
     // Remplacement : on écarte d'abord l'ancien fichier sous un autre nom, puis
-    // son WAL/SHM (un WAL périmé appliqué au nouveau fichier le corromprait),
+    // son WAL et son journal (rejoués sur le nouveau fichier, ils le
+    // corrompraient),
     // puis on installe le nouveau. Chaque étape est atomique, et un arrêt au
     // milieu laisse l'ancien coffre intact sous `<coffre>.remplace-<pid>` (à
     // renommer à la main) plutôt qu'amputé de son WAL. Illisible, l'ancien va
-    // directement sous son nom définitif, WAL et SHM compris.
+    // directement sous son nom définitif, ces fichiers compris.
     const aside = unreadable ? previous : `${target}.remplace-${process.pid}`;
     const moved: string[] = [];
     if (existsSync(target)) renameSync(target, aside);
     try {
-      for (const suffix of ['-wal', '-shm']) {
+      for (const suffix of SIDECARS) {
         if (!existsSync(target + suffix)) continue;
         if (unreadable) {
           renameSync(target + suffix, aside + suffix);
