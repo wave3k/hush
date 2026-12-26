@@ -74,6 +74,7 @@ export const EN: Record<string, string> = {
   "1 : autorise hush_exec quand hush mcp tourne sur la machine du coffre par SSH": "1: allow hush_exec when hush mcp runs on the vault's machine over SSH",
   "dossier de backup auto (défaut : backups/ dans le dossier de données)": "folder for backup auto (default: backups/ in the data folder)",
   "copies gardées par backup auto (défaut : 14)": "copies kept by backup auto (default: 14)",
+  "0 : pas d’animations dans la nouvelle interface": "0: no animations in the new interface",
   "next : nouvelle interface, expérimentale (Linux x64)": "next: new interface, experimental (Linux x64)",
   "identifiant de {what} requis": "{what} id required",
   "config illisible ({path}) : {v}": "unreadable config ({path}): {v}",
