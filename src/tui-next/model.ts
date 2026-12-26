@@ -272,7 +272,7 @@ function modalKey(state: State, modal: Modal, key: Key, size: { cols: number; ro
   };
   if (modal.kind === 'recovery') {
     // « n » (noté) seulement, après un délai, et jamais quand l'écran est trop petit pour les montrer.
-    if (key.name !== 'n' || now - modal.openedAt < CONFIRM_ARM_MS || size.cols < MIN_COLS || size.rows < MIN_ROWS) return NONE;
+    if (key.name !== 'n' || now - modal.openedAt < CONFIRM_ARM_MS) return NONE;
     return close();
   }
   if (modal.kind === 'confirm') {
@@ -454,7 +454,16 @@ function pageKey(state: State, page: Exclude<Page, 'secrets'>, key: Key, size: {
 
 const SHORTCUTS: Record<string, Page> = { t: 'tokens', a: 'audit', p: 'devices', s: 'settings' };
 
+const tooSmall = (size: { cols: number; rows: number }): boolean => size.cols < MIN_COLS || size.rows < MIN_ROWS;
+
 export function handleKey(state: State, key: Key, size: { cols: number; rows: number }, now = Date.now()): Command {
+  // Trop petit, l'écran ne montre que « Terminal trop petit » : on ne peut que
+  // verrouiller ou quitter.
+  if (tooSmall(size)) {
+    if (state.locked) return key.name === 'escape' ? { kind: 'quit' } : NONE;
+    if (key.ctrl && key.name === 'l') return { kind: 'lock' };
+    return key.name === 'q' && !key.ctrl ? { kind: 'quit' } : NONE;
+  }
   if (state.locked) {
     if (key.name === 'escape') return { kind: 'quit' };
     if (state.unlockingAt !== null) return NONE;
@@ -554,7 +563,8 @@ export function handleKey(state: State, key: Key, size: { cols: number; rows: nu
 }
 
 /** Texte collé : dans le mot de passe, le champ ouvert ou la recherche. */
-export function paste(state: State, text: string): boolean {
+export function paste(state: State, text: string, size = { cols: MIN_COLS, rows: MIN_ROWS }): boolean {
+  if (tooSmall(size)) return false;
   const flat = text.replace(/[\r\n]+$/, '');
   if (state.locked) {
     if (state.unlockingAt !== null) return false;

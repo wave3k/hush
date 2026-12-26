@@ -9,6 +9,10 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+### Fixed
+
+- TUI next: under the minimum terminal size, keys and pastes are ignored (only lock and quit work), so nothing can be confirmed blind.
+
 ## [0.2.5] — 2026-12-26
 
 Mostly fixes: mistyped options, backups, remote vaults, `hush_exec`, Windows and
