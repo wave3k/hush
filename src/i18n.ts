@@ -46,12 +46,13 @@ export function getLocale(): Locale {
   return current;
 }
 
-/**
- * Applique `HUSH_LANG` si présent. Appelé au démarrage et au début de la TUI :
- * une config lue plus tard peut encore changer la langue via `setLocale`.
- */
-export function initLocale(): Locale {
-  return setLocale(envVar('LANG') ?? null);
+/** `HUSH_LANG` désigne une langue connue : elle passe avant la config. */
+export const localeForced = (): boolean => normalizeLocale(envVar('LANG')) !== null;
+
+/** Langue du processus au démarrage : `HUSH_LANG`, puis `saved` (la config), puis `fr`. */
+export function initLocale(saved?: string): Locale {
+  current = normalizeLocale(envVar('LANG')) ?? normalizeLocale(saved) ?? DEFAULT_LOCALE;
+  return current;
 }
 
 /**
@@ -59,6 +60,20 @@ export function initLocale(): Locale {
  * dans `t()`. `{nom}` marque une valeur interpolée.
  */
 export const EN: Record<string, string> = {
+  "identifiant de {what} requis": "{what} id required",
+  "config illisible ({path}) : {v}": "unreadable config ({path}): {v}",
+  "« {raw} » n’est pas un mot de la liste BIP-39": "\"{raw}\" is not a word of the BIP-39 list",
+  "phrase invalide (somme de contrôle)": "invalid phrase (checksum)",
+  "item {id} introuvable": "item {id} not found",
+  "version {version} de l’item {id} illisible": "version {version} of item {id} is unreadable",
+  "socket : {v}": "socket: {v}",
+  "JSON illisible": "invalid JSON",
+  "contexte courant : {name}": "current context: {name}",
+  "lien symbolique": "symbolic link",
+  "CHANGEMENTS": "CHANGES",
+  "Appliquer maintenant": "Apply now",
+  "appairage": "pairing",
+  "langue réglée : {lang} — au prochain lancement, HUSH_LANG l’emporte": "language set: {lang} — at the next launch, HUSH_LANG wins",
   "journal intègre": "log intact",
   "journal altéré": "log altered",
   "jeton {name} {id} révoqué": "token {name} {id} revoked",

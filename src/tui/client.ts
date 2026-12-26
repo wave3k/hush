@@ -158,7 +158,7 @@ export class TuiClient {
       {
         name: 'local',
         target: 'local',
-        fingerprint: existsSync(vaultPath(this.home)) ? 'ce poste' : '—',
+        fingerprint: existsSync(vaultPath(this.home)) ? t('ce poste') : '—',
         default: config.default === 'local',
         current: this.contextName === 'local',
         remote: false,

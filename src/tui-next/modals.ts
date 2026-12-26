@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Les fenêtres posées par-dessus la page. Elles s'ouvrent en se déployant. */
-import { t } from '../i18n.ts';
+import { getLocale, t } from '../i18n.ts';
 import { formatDate } from '../output.ts';
 import { safeLines, safeText } from '../text.ts';
 import { width, wrap } from '../tui/canvas.ts';
@@ -88,7 +88,7 @@ export function drawModal(p: Painter, state: State, now: number): void {
     const at = frame(p, state, now, 60, lines.length + 6, modal.title, 'amber');
     if (!at.ready) return;
     lines.slice(0, at.h - 4).forEach((line, i) => p.put(at.x + 2, at.y + 2 + i, line, 'text', { bg: 'panel', max: at.w - 4 }));
-    hint(p, at, [['o', t('oui')], ['n', t('non')]]);
+    hint(p, at, [[getLocale() === 'fr' ? 'o' : 'y', t('oui')], ['n', t('non')]]);
     return;
   }
 

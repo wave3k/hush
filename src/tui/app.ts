@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { getLocale, initLocale, setLocale, t, type Locale } from '../i18n.ts';
+import { getLocale, localeForced, setLocale, t, type Locale } from '../i18n.ts';
 import { envVar } from '../env.ts';
 import { mkdirSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
@@ -125,10 +125,6 @@ export class TuiApp {
   constructor(home: string, context?: string) {
     this.explicitContext = context !== undefined;
     this.client = new TuiClient(home, context);
-    // La langue vient de la config, puis de l'environnement. `HUSH_LANG` est déjà
-    // appliqué par `initLocale()` ; la préférence explicite l'emporte.
-    const preferred = this.client.config.preferences.lang;
-    if (preferred) setLocale(preferred);
     const clipEnv = envVar('CLIPBOARD_CLEAR');
     const clip =
       clipEnv !== undefined && clipEnv !== ''
@@ -139,7 +135,7 @@ export class TuiApp {
     this.state.context = this.client.contextName;
     this.state.remote = this.client.isRemote;
     this.state.contexts = this.client.contexts();
-    this.state.setup.lang = preferred || getLocale();
+    this.state.setup.lang = getLocale();
   }
 
   async run(): Promise<void> {
@@ -1080,7 +1076,12 @@ export class TuiApp {
     setLocale(next);
     this.state.settings.lang = next;
     this.state.setup.lang = next;
-    this.toast(t('langue réglée : {lang}', { lang: next === 'fr' ? 'Français' : 'English' }), 'ok');
+    this.state.contexts = this.client.contexts();
+    const lang = next === 'fr' ? 'Français' : 'English';
+    this.toast(
+      localeForced() ? t('langue réglée : {lang} — au prochain lancement, HUSH_LANG l’emporte', { lang }) : t('langue réglée : {lang}', { lang }),
+      'ok',
+    );
   }
 
   /** Applique la durée choisie au démon local, sans redémarrage ni mot de passe. */

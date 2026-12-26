@@ -484,7 +484,7 @@ export class HushMcp {
           ? {
               usable: auth !== null,
               expires_at: auth ? new Date(auth.expiresAt).toISOString() : null,
-              uses_left: auth ? (auth.usesLeft ?? 'illimité') : 0,
+              uses_left: auth ? (auth.usesLeft ?? t('illimité')) : 0,
             }
           : {}),
       });
@@ -616,7 +616,7 @@ export async function runMcp(source: string | McpBackend): Promise<void> {
     try {
       message = JSON.parse(line);
     } catch {
-      send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON illisible' } });
+      send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: t('JSON illisible') } });
       continue;
     }
     if (inflight.size >= MAX_INFLIGHT) {

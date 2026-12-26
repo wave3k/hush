@@ -277,8 +277,8 @@ function modalKey(state: State, modal: Modal, key: Key, size: { cols: number; ro
   }
   if (modal.kind === 'confirm') {
     if (key.name === 'escape' || key.name === 'n') return close();
-    // « o » seulement : Entrée ne détruit rien.
-    if (key.name !== 'o' || now - modal.openedAt < CONFIRM_ARM_MS) return NONE;
+    // « o » (oui) ou « y » (yes), dans les deux langues. Entrée ne détruit rien.
+    if ((key.name !== 'o' && key.name !== 'y') || now - modal.openedAt < CONFIRM_ARM_MS) return NONE;
     state.modal = null;
     return { kind: 'act', act: modal.act };
   }
