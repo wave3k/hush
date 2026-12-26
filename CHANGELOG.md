@@ -14,6 +14,13 @@ identifiers, so existing vaults keep opening.
 - `HUSH_LANG` now wins over the language saved in the settings, in the terminal
   interfaces too. It used to be the other way round there (#19).
 
+### Added
+
+- First launch: a master password under 12 characters is reported, and needs a
+  second `Enter` (#44).
+- `hush help` starts with `HUSH_LANG`, and lists the variables, commands and
+  options it left out (#26).
+
 ### Fixed
 
 - Commands use the language chosen in the settings or the first launch, not only
@@ -22,6 +29,11 @@ identifiers, so existing vaults keep opening.
   config, a wrong recovery phrase, and several titles and labels of the classic
   TUI and of the diagnostics (#20, #37).
 - TUI next: confirmations accept `y` as well as `o`, and show `y` in English (#45).
+
+### Documentation
+
+- TESTING, DEPLOY, the French README, the translation notes and the backup unit
+  match the program again (#25).
 
 ## [0.2.5] — 2026-12-26
 
