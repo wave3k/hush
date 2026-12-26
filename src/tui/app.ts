@@ -411,10 +411,11 @@ export class TuiApp {
       const pending = status?.pending_requests ?? 0;
       // File vide : les repoussées ont été traitées ailleurs, il n'y a plus rien à retenir.
       if (status?.pending_requests === 0) this.dismissedRequests.clear();
-      // Une demande traitée ailleurs et une nouvelle laissent le même compte : avec des
-      // repoussées, la file est relue quand le compte change, et de temps en temps.
+      // Plus de demandes que de repoussées : l'une attend, sans délai. Une traitée
+      // ailleurs et une nouvelle laissent le même compte : la file est alors relue
+      // quand le compte change, et de temps en temps.
       const stale =
-        this.dismissedRequests.size === 0 ||
+        pending > this.dismissedRequests.size ||
         pending !== this.requestsSeen.pending ||
         Date.now() - this.requestsSeen.at >= REQUEST_RECHECK_MS;
       // Jamais pendant une saisie (recherche, formulaire) : la frappe en cours irait à la demande.
