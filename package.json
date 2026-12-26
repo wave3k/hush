@@ -1,6 +1,6 @@
 {
   "name": "hush",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Coffre de secrets auto-hébergé, pensé pour les humains et pour leurs agents.",
   "type": "module",
   "bin": {
