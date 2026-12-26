@@ -807,3 +807,39 @@ describe('TuiApp : écrans des coffres, des appareils et des demandes', () => {
     expect(await opened()).toBe('seconde');
   });
 });
+
+describe('TuiApp : fiche et liste', () => {
+  const summary = { id: 'a', name: 'cle', type: 'note', tags: [], updated_at: 0, deleted_at: null };
+
+  test('PgDn et PgUp font défiler la fiche sans changer de secret', () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app);
+    inner.state.unlocked = true;
+    inner.state.screen = 'detail';
+    inner.state.revealed = true;
+    inner.state.detail = { ...summary, username: null, url: null, notes: null, created_at: 0, value: 'x\n'.repeat(80) };
+    withSize(80, 24, () => {
+      inner.handleKey('pgdown');
+      expect(inner.state.detailScroll).toBeGreaterThan(0);
+      inner.handleKey('pgup');
+    });
+    expect(inner.state.detailScroll).toBe(0);
+    expect(inner.state.detail?.name).toBe('cle');
+  });
+
+  test('une lecture qui échoue le dit, au lieu d’un coffre vide', async () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app) as Internals & { client: unknown; refresh(): Promise<void> };
+    inner.client = {
+      status: async () => ({ running: true, unlocked: true }),
+      contexts: () => [],
+      contextName: 'vps',
+      isRemote: true,
+      list: async () => {
+        throw new Error('ssh coupé');
+      },
+    };
+    await expect(inner.refresh()).rejects.toThrow('ssh coupé');
+    expect(inner.state.list).toBe('failed');
+  });
+});

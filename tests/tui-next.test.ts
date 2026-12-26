@@ -420,3 +420,41 @@ describe('partie native', () => {
     expect(env).toEqual({ KEEP: '1', OPENTUI_LIB_PATH: path });
   });
 });
+
+describe('rendu : textes longs et terminal étroit', () => {
+  const long = 'un-nom-de-secret-vraiment-tres-long-qui-ne-tient-dans-aucune-colonne';
+
+  test('la demande en attente reste annoncée à 80 et 56 colonnes', async () => {
+    const state = { ...unlocked(), waiting: 1, context: 'local', expiresInSeconds: 899 };
+    // En français, la phrase complète ne tient pas à 80 : la forme courte reste.
+    expect(await render(state, 80, 24)).toContain('● 1 · v');
+    expect(await render(state, 120, 30)).toContain('● 1 en attente · v  local  14:59');
+    expect(await render(state, 56, 15)).toContain('● 1');
+  });
+
+  test('un nom long est coupé avec « … » avant la colonne suivante', async () => {
+    const state = unlocked();
+    const summary = { ...item(long), type: 'env' };
+    state.detail = { summary, full: full('v'), revealedAt: null };
+    expect(await render(state, 80, 24)).toMatch(/… env/);
+    state.detail = null;
+    state.page = state.previousPage = 'tokens';
+    state.tokens = [
+      { id: 'd52ebf00', name: long, tags: ['dev'], items: [], types: [], status: 'actif', created_at: Date.now(), expires_at: Date.now() + 500_000, uses_left: 19, last_used_at: null },
+    ] as unknown as NonNullable<State['tokens']>;
+    expect(await render(state, 56, 15)).toMatch(/un-nom-de-secr\S*… ━/);
+  });
+
+  test('la fiche défile jusqu’au bout de la valeur et des notes', async () => {
+    const value = Array.from({ length: 26 }, (_, i) => `ligne ${i + 1} de la clé`).join('\n');
+    const state = unlocked();
+    state.detail = { summary: state.items[0]!, full: { ...full(value), notes: 'Première note.\nDernière note.' }, revealedAt: 0 };
+    expect(await render(state)).toContain('de plus · ↓');
+    for (let i = 0; i < 5; i += 1) press_(state, 'pagedown');
+    const bottom = await render(state);
+    expect(bottom).toContain('ligne 26 de la clé');
+    expect(bottom).toContain('Dernière note.');
+    press_(state, 'up');
+    expect(await render(state)).toContain('de plus · ↓');
+  });
+});

@@ -11,6 +11,7 @@ import type { TokenSummary } from '../tokens.ts';
 import { CLIPBOARD_CHOICES, nextAutoLock } from '../tui/state.ts';
 import type { VersionInfo } from '../vault.ts';
 import { t } from '../i18n.ts';
+import { detailSheet } from './layout.ts';
 import { doctorForm, itemForm, passwordForm, tokenForm, type Form } from './forms.ts';
 import { press, sheet, type RequestView } from './request.ts';
 
@@ -25,6 +26,8 @@ export interface Detail {
   /** `null` tant que le coffre n'a pas répondu : la page s'affiche sans attendre. */
   full: ItemFull | null;
   revealedAt: number | null;
+  /** Première rangée visible, quand la fiche ne tient pas. */
+  scroll?: number;
 }
 
 export interface Toast {
@@ -534,6 +537,13 @@ export function handleKey(state: State, key: Key, size: { cols: number; rows: nu
     if (key.name === 'y') return { kind: 'copy', name: summary.name };
     if (key.name === 'e') return { kind: 'edit', name: summary.name };
     if (key.name === 'h') return { kind: 'history', name: summary.name };
+    const step = key.name === 'up' ? -1 : key.name === 'down' ? 1 : 0;
+    const page = key.name === 'pageup' ? -1 : key.name === 'pagedown' ? 1 : 0;
+    if (step || page) {
+      const body = detailSheet(state.detail, size.cols, size.rows);
+      state.detail.scroll = clamp(body.offset + step + page * Math.max(1, body.view - 1), body.max);
+      return REDRAW;
+    }
     if (key.name === 'x') {
       return confirm(state, t('corbeille'), t('Déplacer « {name} » dans la corbeille ? Il restera restaurable.', { name: summary.name }), { type: 'trash', name: summary.name }, now);
     }

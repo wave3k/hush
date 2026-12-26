@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { displayActor } from '../audit.ts';
 import { t } from '../i18n.ts';
+import { safeLines } from '../text.ts';
 import { doctorLines } from '../doctor.ts';
 import { describeClaim } from '../requests.ts';
 import type { AuditOutcome } from '../audit.ts';
@@ -16,6 +17,7 @@ import {
   width,
   wordmark,
   wrap,
+  wrapHard,
   type LogoLine,
   type Zone,
 } from './canvas.ts';
@@ -639,11 +641,7 @@ function drawLogo(cv: Canvas, y: number): number {
 function drawSetupIntro(cv: Canvas, state: ViewState): void {
   drawChrome(cv, state, t('premier lancement'));
   const x = 4;
-  const compact = cv.height < 24;
-  let y = HEADER_ROWS + 1;
-
-  cv.put(x, y, t('Ce que fait Hush'), style(C.accent, 0, true));
-  y += compact ? 1 : 2;
+  const y = HEADER_ROWS + 1;
 
   const lines: Array<[string, string]> = [
     [
@@ -660,12 +658,36 @@ function drawSetupIntro(cv: Canvas, state: ViewState): void {
     ],
   ];
 
-  for (const [label, text] of lines) {
-    cv.put(x, y, label, style(C.bright, 0, true));
-    y += 1;
-    cv.put(x + 2, y, truncate(text, cv.width - x - 4), style(C.dim));
-    y += compact ? 1 : 2;
-  }
+  // Du plus aéré au plus serré : on garde la première mise en page qui tient
+  // en entier entre l'en-tête et la barre des touches.
+  const room = cv.height - 1 - y;
+  const inner = cv.width - x - 4;
+  const layouts = [
+    { heading: 2, gap: 1, inline: false },
+    { heading: 1, gap: 0, inline: false },
+    { heading: 0, gap: 0, inline: true },
+  ];
+  const build = ({ heading, gap, inline }: (typeof layouts)[number]) => {
+    const rows: Array<{ dx: number; dy: number; text: string; tone: ReturnType<typeof style> }> = [];
+    let dy = 0;
+    if (heading) {
+      rows.push({ dx: 0, dy, text: t('Ce que fait Hush'), tone: style(C.accent, 0, true) });
+      dy += heading;
+    }
+    for (const [label, text] of lines) {
+      if (inline) {
+        // L'étiquette ouvre la phrase : une rangée de gagnée par bloc.
+        wrap(`${label} — ${text}`, inner).forEach((line) => rows.push({ dx: 0, dy: dy++, text: line, tone: style(C.dim) }));
+      } else {
+        rows.push({ dx: 0, dy: dy++, text: label, tone: style(C.bright, 0, true) });
+        wrap(text, inner).forEach((line) => rows.push({ dx: 2, dy: dy++, text: line, tone: style(C.dim) }));
+      }
+      dy += gap;
+    }
+    return { rows, height: dy - gap };
+  };
+  const fitting = layouts.map(build).find((layout) => layout.height <= room) ?? build(layouts.at(-1)!);
+  for (const row of fitting.rows) if (row.dy < room) cv.put(x + row.dx, y + row.dy, row.text, row.tone);
 
   drawKeys(cv, [
     ['↵', t('continuer')],
@@ -970,8 +992,9 @@ function drawSetupConnect(cv: Canvas, state: ViewState): void {
   const value = isHost ? setup.host : setup.code;
   const fieldW = Math.min(64, cv.width - x - 4);
   cv.box(x, y, fieldW, 3, style(C.accent));
-  cv.put(x + 2, y + 1, truncate(value, fieldW - 4), style(C.bright));
-  cv.put(x + 2 + width(truncate(value, fieldW - 5)), y + 1, '▌', style(C.accent));
+  const typed = truncateStart(value, fieldW - 5);
+  cv.put(x + 2, y + 1, typed, style(C.bright));
+  cv.put(x + 2 + width(typed), y + 1, '▌', style(C.accent));
   y += 4;
 
   if (setup.error) cv.put(x, y, truncate(setup.error, cv.width - x - 3), style(C.red));
@@ -1085,6 +1108,8 @@ function drawSidebar(cv: Canvas, state: ViewState, sidebarW: number, folders: Fo
   if (state.remote) cv.put(2, top + 2, t('distant · ssh'), style(C.accent));
 
   const counts = new Map<Folder, number>();
+  // Coffre ouvert mais pas encore lu : « 0 » passerait pour une perte de données.
+  const known = !state.unlocked || state.list === 'ready' || state.items.length > 0;
   for (const folder of folders) {
     counts.set(
       folder,
@@ -1135,7 +1160,7 @@ function drawSidebar(cv: Canvas, state: ViewState, sidebarW: number, folders: Fo
     else if (hovered) cv.fill(1, y, sidebarW - 1, 1, style(0, C.bgBar));
 
     const bg = selected ? C.bgSel : hovered ? C.bgBar : 0;
-    const count = String(counts.get(folder) ?? 0);
+    const count = known ? String(counts.get(folder) ?? 0) : '';
     const labelW = Math.max(4, sidebarW - width(count) - 6);
 
     cv.put(2, y, selected ? '▸' : ' ', style(C.accent, bg));
@@ -1221,7 +1246,12 @@ function drawMain(cv: Canvas, state: ViewState): void {
     // `status.items` garde le compte réel.
     const count = state.status?.items ?? null;
     const lockedButNotEmpty = !state.unlocked && count !== null && count > 0;
-    const empty = lockedButNotEmpty
+    const unread = state.unlocked && state.list !== 'ready' ? state.list : null;
+    const empty = unread
+      ? unread === 'pending'
+        ? t('lecture du coffre…')
+        : t('lecture du coffre impossible')
+      : lockedButNotEmpty
       ? count === 1
         ? t('1 secret — déverrouille pour le voir')
         : t('{n} secrets — déverrouille pour les voir', { n: count })
@@ -1230,7 +1260,11 @@ function drawMain(cv: Canvas, state: ViewState): void {
         : state.filter
           ? t('aucun résultat pour « {filtre} »', { filtre: state.filter })
           : t('aucun secret dans ce coffre');
-    const action = state.filter
+    const action = unread
+      ? unread === 'failed'
+        ? t('r pour réessayer')
+        : ''
+      : state.filter
       ? t('esc effacer le filtre')
       : state.unlocked
         ? t('n pour ajouter un secret')
@@ -1478,6 +1512,58 @@ function drawLockedPanel(cv: Canvas, state: ViewState): void {
   ]);
 }
 
+const DETAIL_LABEL = 13;
+
+interface DetailLine {
+  label: string;
+  text: string;
+  fg: number;
+  bold?: boolean;
+}
+
+/**
+ * Le corps de la fiche, ligne par ligne, et la fenêtre qui s'en voit. Le rendu
+ * et le défilement passent par ici : la valeur et les notes se lisent en entier.
+ */
+export function detailBody(state: ViewState, cols: number, rows: number): { lines: DetailLine[]; view: number; offset: number; max: number } {
+  const item = state.detail;
+  const lines: DetailLine[] = [];
+  // Sous le nom, le filet et les actions, jusqu'au-dessus de la barre.
+  const view = Math.max(1, rows - HEADER_ROWS - 4);
+  if (!item) return { lines, view, offset: 0, max: 0 };
+
+  const span = Math.max(8, cols - DETAIL_LABEL - 7);
+  const push = (label: string, texts: string[], fg: number, bold = false) =>
+    texts.forEach((text, index) => lines.push({ label: index === 0 ? label : '', text, fg, bold }));
+
+  const fields: Array<[string, string]> = [
+    [t('Identifiant'), item.username ?? '—'],
+    ['URL', item.url ?? '—'],
+    ['Tags', item.tags.length ? item.tags.map((tag) => `#${tag}`).join('  ') : '—'],
+    [t('Créé'), formatDate(item.created_at)],
+    [t('Modifié'), `${formatDate(item.updated_at)}  (${relativeTime(item.updated_at)})`],
+    ['ID', item.id],
+  ];
+  for (const [label, value] of fields) push(label, [truncate(value, span)], C.text);
+  // À 56×15, pas de blanc avant la valeur, sinon elle sort de l'écran.
+  if (rows >= 20) push('', [''], C.text);
+
+  if (state.revealed) {
+    const value = safeLines(item.value).split('\n').flatMap((line) => (line ? wrapHard(line, span) : ['']));
+    push(t('Valeur'), value, C.bright, true);
+  } else {
+    // Longueur fixe : le masque ne doit rien dire de la valeur.
+    push(t('Valeur'), ['•'.repeat(12)], C.text);
+  }
+  if (item.notes) {
+    push('', [''], C.text);
+    push(t('Notes'), wrap(item.notes, span), C.text);
+  }
+
+  const max = Math.max(0, lines.length - view);
+  return { lines, view, offset: clamp(state.detailScroll, 0, max), max };
+}
+
 function drawDetail(cv: Canvas, state: ViewState): void {
   const item = state.detail;
   drawChrome(cv, state, item ? `${state.context} · ${item.name}` : state.context);
@@ -1501,69 +1587,19 @@ function drawDetail(cv: Canvas, state: ViewState): void {
   if (typeX + width(typeText) < W - 2) cv.put(typeX, top, typeText, style(C.dim));
   cv.hline(x, top + 1, W - x - 3, '─', style(C.border));
 
-  const rows: Array<[string, string]> = [
-    [t('Identifiant'), item.username ?? '—'],
-    ['URL', item.url ?? '—'],
-    ['Tags', item.tags.length ? item.tags.map((tag) => `#${tag}`).join('  ') : '—'],
-    [t('Créé'), formatDate(item.created_at)],
-    [t('Modifié'), `${formatDate(item.updated_at)}  (${relativeTime(item.updated_at)})`],
-    ['ID', item.id],
-  ];
-
-  rows.forEach(([label, value], index) => {
+  const body = detailBody(state, W, cv.height);
+  body.lines.slice(body.offset, body.offset + body.view).forEach((line, index) => {
     const y = top + 3 + index;
-    cv.put(x, y, padEnd(label, labelW), style(C.dim));
-    cv.put(x + labelW + 1, y, truncate(value, W - x - labelW - 4), style(C.text));
+    if (line.label) cv.put(x, y, padEnd(line.label, labelW), style(C.dim));
+    cv.put(x + labelW + 1, y, line.text, style(line.fg, 0, line.bold));
   });
 
-  // À 56×15, la ligne de titre a pris une rangée : pas de blanc avant la
-  // valeur, sinon elle tombe sur la barre d'actions.
-  let y = top + 3 + rows.length + (cv.height >= 20 ? 1 : 0);
-  const valueY = y;
-  const valueX = x + labelW + 1;
-
-  cv.put(x, y, padEnd(t('Valeur'), labelW), style(C.dim));
-  if (state.revealed) {
-    cv.put(valueX, y, truncate(item.value, W - x - labelW - 4), style(C.bright, 0, true));
-  } else {
-    // Longueur fixe : le masque ne doit rien dire de la valeur.
-    const dots = '•'.repeat(12);
-    cv.put(valueX, y, dots, style(C.text));
-  }
-  y += 1;
-
-  if (item.notes) {
-    y += 1;
-    // La note s'arrête avant la barre d'actions (H-1). Une rangée est réservée
-    // au compteur de lignes manquantes : sans elle, les dernières lignes
-    // écrites touchaient la barre et le compteur n'avait plus de place.
-    const room = Math.max(0, cv.height - y - 4);
-    if (room <= 0) {
-      // Plus une seule rangée : la note cède sa place et le dit sur la ligne
-      // de la valeur, qui restera lisible. Aucune métadonnée n'est écrasée ;
-      // avant, `Notes …` effaçait l'ID sans que rien ne le signale.
-      cv.put(valueX, valueY, truncate(
-        `${state.revealed ? truncate(item.value, 12) : '••••'} · ${t('notes hors champ')}`,
-        W - x - labelW - 4,
-      ), style(state.revealed ? C.bright : C.text, 0, state.revealed));
-    } else {
-      const lines = wrap(item.notes, W - x - 4);
-      cv.put(x, y, t('Notes'), style(C.dim));
-      lines.slice(0, room).forEach((line, index) => {
-        cv.put(x + labelW + 1, y + index, line, style(C.text));
-      });
-      y += Math.min(lines.length, room);
-      // Le reste est annoncé : sans ça, l'utilisateur croit avoir tout lu.
-      const hidden = lines.length - Math.min(lines.length, room);
-      if (hidden > 0 && y <= cv.height - 4) {
-        cv.put(
-          x + labelW + 1,
-          y,
-          hidden === 1 ? t('… 1 ligne de plus') : t('… {n} lignes de plus', { n: hidden }),
-          style(C.amber),
-        );
-      }
-    }
+  // Ce qui reste hors de l'écran est annoncé sur le filet du titre.
+  const below = body.lines.length - body.offset - body.view;
+  if (below > 0 || body.offset > 0) {
+    const more = below === 1 ? t('… 1 ligne de plus') : t('… {n} lignes de plus', { n: below });
+    const hint = below > 0 ? `${more} · ${body.offset > 0 ? 'PgUp/PgDn' : 'PgDn'}` : 'PgUp';
+    cv.put(W - 5 - width(hint), top + 1, ` ${hint} `, style(C.amber));
   }
 
   if (state.unlocked) {
@@ -1878,7 +1914,10 @@ function drawClients(cv: Canvas, state: ViewState): void {
 
   if (state.clients.length === 0) {
     cv.put(x, head + 2, t('aucun appareil appairé'), style(C.dim));
-    cv.put(x, head + 4, t('sur ce coffre : hush invite — sur l’autre machine : hush connect'), style(C.dim));
+    // Une ligne par machine quand les deux ne tiennent pas côte à côte.
+    const help = t('sur ce coffre : hush invite — sur l’autre machine : hush connect');
+    const parts = width(help) <= W - x - 3 ? [help] : help.split(' — ').flatMap((part) => wrap(part, W - x - 3));
+    parts.forEach((line, index) => cv.put(x, head + 4 + index, line, style(C.dim)));
   }
 
   const first = head + 2;
@@ -2144,7 +2183,7 @@ function drawHelp(cv: Canvas, state: ViewState): void {
       t('Souris'),
       [
         [t('clic'), t('onglet, dossier, secret')],
-        [t('molette'), t('défiler la liste')],
+        [t('molette'), t('défiler la liste ou la fiche')],
         [t('survol'), t('les cibles s’allument')],
       ],
     ],
@@ -2868,14 +2907,19 @@ function drawRename(cv: Canvas, modal: Extract<Modal, { kind: 'rename' }>): void
 
   cv.put(box.x + 3, box.y + 2, t('Nouveau nom pour « {name} »', { name: modal.from }), style(C.dim, C.bgModal));
 
-  cv.box(box.x + 3, box.y + 4, box.w - 6, 3, style(C.accent), { bg: C.bgModal });
-  cv.put(box.x + 5, box.y + 5, truncate(modal.input, box.w - 12), style(C.bright, C.bgModal));
-  cv.put(box.x + 5 + width(truncate(modal.input, box.w - 13)), box.y + 5, '▌', style(C.accent, C.bgModal));
+  // Boîte rognée à 15 rangées : le champ remonte d'une pour laisser deux lignes d'aide.
+  const top = box.y + (box.h < 11 ? 3 : 4);
+  cv.box(box.x + 3, top, box.w - 6, 3, style(C.accent), { bg: C.bgModal });
+  const typed = truncateStart(modal.input, box.w - 13);
+  cv.put(box.x + 5, top + 1, typed, style(C.bright, C.bgModal));
+  cv.put(box.x + 5 + width(typed), top + 1, '▌', style(C.accent, C.bgModal));
 
   if (modal.error) {
-    cv.put(box.x + 3, box.y + 7, truncate(modal.error, box.w - 6), style(C.red, C.bgModal));
+    cv.put(box.x + 3, top + 3, truncate(modal.error, box.w - 6), style(C.red, C.bgModal));
   } else {
-    cv.put(box.x + 3, box.y + 7, t('Seul ce poste le voit : le coffre distant ne change pas.'), style(C.dim, C.bgModal));
+    wrap(t('Seul ce poste le voit : le coffre distant ne change pas.'), box.w - 6)
+      .slice(0, 2)
+      .forEach((line, index) => cv.put(box.x + 3, top + 3 + index, line, style(C.dim, C.bgModal)));
   }
 
   modalKeys(cv, box, [
@@ -2904,8 +2948,9 @@ function drawConnect(cv: Canvas, modal: Extract<Modal, { kind: 'connect' }>): vo
 
   const value = isHost ? modal.host : modal.code;
   cv.box(box.x + 3, box.y + 4, box.w - 6, 3, style(C.accent), { bg: C.bgModal });
-  cv.put(box.x + 5, box.y + 5, truncate(value, box.w - 12), style(C.bright, C.bgModal));
-  cv.put(box.x + 5 + width(truncate(value, box.w - 13)), box.y + 5, '▌', style(C.accent, C.bgModal));
+  const typed = truncateStart(value, box.w - 13);
+  cv.put(box.x + 5, box.y + 5, typed, style(C.bright, C.bgModal));
+  cv.put(box.x + 5 + width(typed), box.y + 5, '▌', style(C.accent, C.bgModal));
 
   if (modal.error) {
     cv.put(box.x + 3, box.y + 7, truncate(modal.error, box.w - 6), style(C.red, C.bgModal));
@@ -2965,8 +3010,12 @@ function drawTokenCreate(cv: Canvas, modal: Extract<Modal, { kind: 'token-create
     modal.fields.sensitive === 'oui' ? t('oui') : t('non'),
   ];
   const fields = tokenFields();
-  fields.forEach((label, index) => {
-    const y = box.y + 2 + index;
+  // Comme le formulaire de secret : sur un terminal bas, la fenêtre suit le champ.
+  const room = Math.max(1, box.h - 5);
+  const first = windowStart(fields.length, modal.focus, room);
+  fields.slice(first, first + room).forEach((label, offset) => {
+    const index = first + offset;
+    const y = box.y + 2 + offset;
     const focused = modal.focus === index;
     const selector = (TOKEN_SELECTS as readonly number[]).includes(index);
     if (focused) {
@@ -2993,7 +3042,8 @@ function drawTokenCreate(cv: Canvas, modal: Extract<Modal, { kind: 'token-create
           : (TOKEN_SELECTS as readonly number[]).includes(modal.focus)
             ? t('← → pour choisir')
             : t('au moins un tag ou un item'));
-  cv.put(box.x + 3, box.y + box.h - 3, truncate(hint, box.w - 6), style(modal.error ? C.red : C.dim, C.bgModal));
+  const text = !modal.error && room < fields.length ? `${modal.focus + 1}/${fields.length} · ${hint}` : hint;
+  cv.put(box.x + 3, box.y + box.h - 3, truncate(text, box.w - 6), style(modal.error ? C.red : C.dim, C.bgModal));
   modalKeys(cv, box, [
     ['←→', t('choisir')],
     ['↵', modal.focus === TOKEN_FIELD_COUNT - 1 ? t('créer') : t('suivant')],

@@ -523,7 +523,7 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
     draw();
   };
   frame.onMouseScroll = (event) => {
-    if (state.locked || state.request || state.modal || state.detail || !event.scroll) return;
+    if (state.locked || state.request || state.modal || !event.scroll) return;
     const name = event.scroll.direction === 'up' ? 'up' : 'down';
     dispatch(handleKey(state, { name, sequence: '' }, size()));
   };

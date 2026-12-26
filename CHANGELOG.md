@@ -69,6 +69,15 @@ identifiers, so existing vaults keep opening.
 - Classic TUI: a new access request opens even after a postponed one was handled
   elsewhere (#30); `Enter` revokes a paired device, as the footer says (#39); the
   tab keys work from the Vaults screen (#40).
+- Classic TUI: readable on a light terminal theme, the whole screen has its own
+  background (#34); the new token form follows the focused field on a short
+  terminal (#31); the first-launch introduction and two hints no longer run off
+  the screen (#42, #43); a remote vault says it is loading instead of empty
+  (#46); the end of a typed pairing code stays visible (#47).
+- Both TUIs: long values and notes can be read in full, with `PgUp`/`PgDn` or
+  the wheel on the secret page (#41).
+- TUI next: the pending request indicator stays at 80 columns (#35), and long
+  names end with `…` instead of being overwritten (#38).
 
 ### Documentation
 
