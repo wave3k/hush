@@ -86,7 +86,7 @@ never touches your shell files. The PowerShell script installs `hush.exe` in
 `%LOCALAPPDATA%\Programs\Hush`, adds that folder to your user PATH (not the
 machine PATH; `HUSH_NO_MODIFY_PATH=1` skips it) and never asks for administrator
 rights. Read them first if you like: [install.sh](install.sh) and
-[install.ps1](install.ps1). Pin a version with `HUSH_VERSION=0.2.4`, or choose the
+[install.ps1](install.ps1). Pin a version with `HUSH_VERSION=0.2.5`, or choose the
 folder with `HUSH_INSTALL_DIR`.
 
 To check the download by hand instead: each release carries one binary per
@@ -103,7 +103,7 @@ remote-vault path over `ssh.exe` is covered by fewer tests than on Linux. Tell u
 what you find.
 
 ```bash
-VERSION=0.2.4
+VERSION=0.2.5
 curl -fLO "https://github.com/wave3k/hush/releases/download/v$VERSION/hush-linux-x64"
 curl -fLO "https://github.com/wave3k/hush/releases/download/v$VERSION/SHA256SUMS"
 sha256sum -c SHA256SUMS                # must print: hush-linux-x64: OK

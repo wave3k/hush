@@ -9,6 +9,12 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+## [0.2.5] — 2026-12-26
+
+Mostly fixes: mistyped options, backups, remote vaults, `hush_exec`, Windows and
+the terminal interfaces. Some scripts need a change, see below. After upgrading,
+run `hush lock` so that the new session daemon takes over.
+
 ### Changed
 
 - **From an unlocked shell, `hush approve`, `hush token create`, `hush token
