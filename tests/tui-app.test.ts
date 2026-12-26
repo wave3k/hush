@@ -70,6 +70,65 @@ function withSize(cols: number, rows: number, run: () => void): void {
   }
 }
 
+describe('TuiApp : mot de passe court à la création', () => {
+  const type = (inner: ReturnType<typeof internals>, text: string): void => {
+    for (const key of text) inner.handleKey(key);
+  };
+
+  test('premier lancement et fenêtre « créer un coffre » : un second ↵ est demandé', () => {
+    for (const kind of ['setup', 'modal'] as const) {
+      const app = new TuiApp(tempHome());
+      const inner = internals(app);
+      const created: string[] = [];
+      (app as unknown as { client: { initLocal: unknown } }).client.initLocal = async (password: string) => {
+        created.push(password);
+        throw new Error('stop');
+      };
+      const modal = { kind: 'init', password: '', confirm: '', focus: 0 } as { password: string; confirm: string; error?: string; weak?: boolean };
+      if (kind === 'setup') {
+        inner.state.screen = 'onboarding';
+        inner.state.setup.step = 'create';
+      } else inner.state.modal = modal as never;
+      const form = kind === 'setup' ? inner.state.setup : modal;
+
+      withSize(100, 30, () => {
+        type(inner, 'court');
+        inner.handleKey('enter');
+        type(inner, 'court');
+        inner.handleKey('enter');
+        expect(created).toEqual([]);
+        expect(form.error).toContain('12');
+        // Modifier la saisie redemande l'accord.
+        inner.handleKey('backspace');
+        type(inner, 't');
+        inner.handleKey('enter');
+        expect(created).toEqual([]);
+        inner.handleKey('enter');
+      });
+      expect(created).toEqual(['court']);
+    }
+  });
+
+  test('12 caractères : aucun avertissement', () => {
+    const app = new TuiApp(tempHome());
+    const inner = internals(app);
+    const created: string[] = [];
+    (app as unknown as { client: { initLocal: unknown } }).client.initLocal = async (password: string) => {
+      created.push(password);
+      throw new Error('stop');
+    };
+    inner.state.screen = 'onboarding';
+    inner.state.setup.step = 'create';
+    withSize(100, 30, () => {
+      type(inner, 'douze-lettre');
+      inner.handleKey('enter');
+      type(inner, 'douze-lettre');
+      inner.handleKey('enter');
+    });
+    expect(created).toEqual(['douze-lettre']);
+  });
+});
+
 describe('TuiApp : réglages', () => {
   test('la langue bascule et se persiste dans la config', () => {
     const home = tempHome();

@@ -32,6 +32,21 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
+      # Before the long steps: a release under the wrong number cannot be undone
+      # once people have downloaded it. v0.3.0-rc1 may carry 0.3.0 or 0.3.0-rc1.
+      - name: Check the tag against the program version
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION="$(sed -n "s/^export const VERSION = '\(.*\)';.*/\1/p" src/version.ts)"
+          if [ -z "$VERSION" ] || { [ "$VERSION" != "$TAG" ] && [ "$VERSION" != "${TAG%%-*}" ]; }; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version '$VERSION' in src/version.ts"
+            exit 1
+          fi
+          case "$TAG" in
+            *-*) ;;
+            *) grep -qF "## [$TAG]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $TAG"; exit 1; } ;;
+          esac
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run test
@@ -41,7 +56,10 @@ jobs:
         run: |
           mkdir release
           ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
-          "./dist/hush$ext" --version
+          BUILT="$("./dist/hush$ext" --version | tr -d '\r')"
+          TAG="${GITHUB_REF_NAME#v}"
+          echo "$BUILT"
+          [ "$BUILT" = "$TAG" ] || [ "$BUILT" = "${TAG%%-*}" ] || { echo "::error::the binary reports $BUILT, not $TAG"; exit 1; }
           cp "dist/hush$ext" "release/${{ matrix.asset }}$ext"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
