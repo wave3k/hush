@@ -293,6 +293,8 @@ export async function restoreBackup(vaultFile: string, backup: string, password:
     discard();
     throw error;
   }
+  // Le SQLite de macOS laisse le -shm de la copie entrante après fermeture.
+  discard();
   try {
     chmodSync(target, 0o600);
   } catch {
