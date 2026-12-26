@@ -60,7 +60,7 @@ export function readUnlockState(home: string): UnlockState {
   const path = unlockStatePath(home);
   if (!existsSync(path)) return { ...EMPTY };
   try {
-    const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<UnlockState>;
+    const raw = JSON.parse(whenFree(() => readFileSync(path, 'utf8'))) as Partial<UnlockState>;
     const failures = Number(raw.failures);
     const lockedUntil = Number(raw.lockedUntil);
     const lastFailureAt = Number(raw.lastFailureAt);
@@ -74,6 +74,23 @@ export function readUnlockState(home: string): UnlockState {
   }
 }
 
+/**
+ * Windows refuse un instant (EPERM, EACCES, EBUSY) le fichier qu'un antivirus ou
+ * l'indexation vient d'ouvrir. Sans nouvel essai, le déverrouillage échouait, ou
+ * le compteur illisible repartait de zéro. Un quart de seconde au plus.
+ */
+export function whenFree<T>(run: () => T): T {
+  for (let left = 10; ; left -= 1) {
+    try {
+      return run();
+    } catch (error) {
+      const busy = ['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '');
+      if (!busy || left === 0 || process.platform !== 'win32') throw error;
+      Bun.sleepSync(25);
+    }
+  }
+}
+
 /** Écriture atomique : un lecteur concurrent voit l'ancien ou le nouveau, jamais un fichier tronqué. */
 function writeUnlockState(home: string, state: UnlockState): void {
   const path = unlockStatePath(home);
@@ -81,7 +98,7 @@ function writeUnlockState(home: string, state: UnlockState): void {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
-  renameSync(tmp, path);
+  whenFree(() => renameSync(tmp, path));
   try {
     chmodSync(path, 0o600);
   } catch {
