@@ -55,6 +55,30 @@ const TILDE: Record<string, string> = {
   '8~': 'end',
 };
 
+/**
+ * La séquence d’échappement en tête de `text`, entière : sa longueur et la touche
+ * qu’elle désigne. `key` null : touche inconnue (Ctrl+flèche, F1…), à ignorer
+ * plutôt que de la lire comme Échap suivie de caractères tapés. Null : ce n’est
+ * pas une séquence, l’ESC est à lire seul.
+ */
+function escapeSequence(text: string): { length: number; key: string | null } | null {
+  // Console Linux : F1 à F5 en « ESC [ [ A ».
+  const linux = /^\x1b\[\[[A-E]/.exec(text);
+  if (linux) return { length: linux[0].length, key: null };
+
+  const csi = /^\x1b\[([0-9:;<=>?]*)[ -/]*([@-~])/.exec(text);
+  if (csi) {
+    const [whole, params, final] = csi;
+    const key = final === '~' ? TILDE[`${params}~`] : params === '' ? CSI[final!] : undefined;
+    return { length: whole.length, key: key ?? null };
+  }
+
+  const ss3 = /^\x1bO([ -~])/.exec(text);
+  if (ss3) return { length: ss3[0].length, key: CSI[ss3[1]!] ?? null };
+
+  return null;
+}
+
 export function parseKeys(input: Buffer | string): string[] {
   const text = typeof input === 'string' ? input : input.toString('utf8');
   const chars = [...text];
@@ -65,34 +89,12 @@ export function parseKeys(input: Buffer | string): string[] {
     const ch = chars[index]!;
 
     if (ch === '\x1b') {
-      const rest = chars.slice(index, index + 3).join('');
-
-      if (rest.length >= 3 && rest[0] === '\x1b' && rest[1] === '[') {
-        const final = rest[2]!;
-        if (CSI[final]) {
-          keys.push(CSI[final]!);
-          index += 3;
-          continue;
-        }
-
-        // Séquences `\x1b[<nombre>~` (delete, page, etc.).
-        const tail = chars.slice(index, index + 6).join('');
-        const match = /^\x1b\[(\d+)~/.exec(tail);
-        if (match) {
-          const name = TILDE[`${match[1]}~`];
-          if (name) keys.push(name);
-          index += match[0].length;
-          continue;
-        }
-      }
-
-      if (rest.length >= 3 && rest.startsWith('\x1bO')) {
-        const final = rest[2]!;
-        if (CSI[final]) {
-          keys.push(CSI[final]!);
-          index += 3;
-          continue;
-        }
+      // Une séquence est toute en ASCII : sa longueur vaut aussi en points de code.
+      const sequence = escapeSequence(chars.slice(index, index + 32).join(''));
+      if (sequence) {
+        if (sequence.key !== null) keys.push(sequence.key);
+        index += sequence.length;
+        continue;
       }
 
       keys.push('esc');
@@ -233,11 +235,7 @@ export function parseInput(input: Buffer | string): ParsedInput[] {
     const first = rest[0]!;
     let length = 1;
 
-    if (first === '\x1b') {
-      const tilde = /^\x1b\[\d+~/.exec(rest);
-      if (tilde) length = tilde[0].length;
-      else if (rest.length >= 3 && (rest[1] === '[' || rest[1] === 'O')) length = 3;
-    }
+    if (first === '\x1b') length = escapeSequence(rest)?.length ?? 1;
 
     const keys = parseKeys(rest.slice(0, length));
     index += length;

@@ -28,6 +28,28 @@ identifiers, so existing vaults keep opening.
 - `hush unlock` says not to start an agent from that shell, and `hush mcp` warns
   when `HUSH_SESSION` is in its environment (#51).
 
+### Fixed
+
+- **A mistyped option no longer creates a wider token.** Unknown options, a
+  repeated option with two different values, `--flag=value` on a switch and, for
+  `token create` and `approve`, extra words are refused. Scripts that passed an
+  ignored option now fail with exit code 1 (#33).
+- `token create` refuses an unknown or empty `--type` and an empty `--item`, and
+  `token list` shows the whole scope, types included (#48).
+- `edit --tag` with `--clear-tags` and `--value` with `--value-stdin` are refused
+  instead of silently dropping one of the two (#49).
+- A password or value piped with a CRLF line ending no longer keeps the carriage
+  return. A vault created that way has a password that ends with one: change it
+  once with `HUSH_PASSWORD=$'old\r' hush passwd`, or use `hush recover` (#17).
+- `restore-backup` replaces a damaged vault, and no longer reports a failure after
+  it has already replaced the vault (#12, #13).
+- Classic TUI: a new recovery key stays on screen until you press `n`. Auto-lock,
+  `Ctrl-L`, a held `Enter` or a paste no longer discard it (#29, #54).
+- Classic TUI: `Ctrl`, `Shift` and function keys no longer act as `Esc` and
+  discard the open form (#32).
+- Both TUIs: the selection stays on the same secret when the list is reordered
+  (#36).
+
 ### Documentation
 
 - Threat model and README: what an agent inherits from an unlocked shell, what

@@ -44,6 +44,7 @@ import {
   GRANT_TTL_CHOICES,
   GRANT_USES_CHOICES,
   requestModal,
+  RECOVERY_ARM_MS,
   REQUEST_ARM_MS,
   sameRequestView,
   initialSetup,
@@ -337,11 +338,10 @@ export class TuiApp {
 
   private clearData(): void {
     // Toute modale sauf celle de déverrouillage meurt avec la session : un
-    // formulaire rempli ou une clé de secours ne restent pas à l'écran.
-    // Exception : la clé de secours qui remplace celle de l'installation. La
-    // perdre ici laisserait le propriétaire sans aucune.
-    const modal = this.state.modal;
-    if (modal?.kind !== 'unlock' && !(modal?.kind === 'recovery' && modal.keep)) closeModal(this.state);
+    // formulaire rempli ne reste pas à l'écran. Exception : une clé de secours
+    // neuve. L'ancienne ne vaut déjà plus, et elle n'est affichée qu'une fois.
+    const kind = this.state.modal?.kind;
+    if (kind !== 'unlock' && kind !== 'recovery') closeModal(this.state);
     this.state.items = [];
     this.state.trash = [];
     this.state.tags = [];
@@ -543,6 +543,9 @@ export class TuiApp {
       this.client.list(true),
     ]);
 
+    // Lu avant de remplacer la liste : elle est triée par date de changement, un
+    // secret modifié y change de ligne.
+    const selected = this.selected()?.id;
     this.state.items = items;
     // `list(trash: true)` renvoie tout : le dossier corbeille ne garde que les supprimés.
     this.state.trash = onlyDeleted(everything);
@@ -552,6 +555,9 @@ export class TuiApp {
     if (this.state.screen === 'clients') this.state.clients = await this.client.clients();
     if (this.state.screen === 'audit') await this.loadAudit();
 
+    // La sélection suit le secret, pas le numéro de ligne.
+    const at = visibleItems(this.state).findIndex((item) => item.id === selected);
+    if (at >= 0) this.state.sel = at;
     this.clampSelection();
   }
 
@@ -1154,6 +1160,8 @@ export class TuiApp {
       modal.error = undefined;
       return;
     }
+    // Un collage contenant « n » ne doit pas fermer la clé de secours.
+    if (modal?.kind === 'recovery') return;
     for (const char of text.replace(/[\n\t]+/g, ' ')) if (isPrintable(char)) this.handleKey(char);
   }
 
@@ -1206,7 +1214,7 @@ export class TuiApp {
     // d'abord ce qu'elle contient, puis on verrouille.
     if (key === 'ctrl+l') {
       if (this.state.unlocked) {
-        closeModal(this.state);
+        if (this.state.modal?.kind !== 'recovery') closeModal(this.state);
         this.lockNow();
       }
       return;
@@ -1403,6 +1411,7 @@ export class TuiApp {
             kind: 'recovery',
             words: created.words,
             fingerprint: created.fingerprint,
+            openedAt: Date.now(),
           };
           await this.refresh();
         } catch (error) {
@@ -2213,7 +2222,7 @@ export class TuiApp {
       this.clearData();
       this.clearScrollback();
       this.state.screen = 'main';
-      this.openUnlock();
+      if (this.state.modal?.kind !== 'recovery') this.openUnlock();
       this.toast(
         cleared === false
           ? t('coffre verrouillé — une valeur copiée peut rester dans le presse-papiers')
@@ -2404,20 +2413,22 @@ export class TuiApp {
         // elle n'est affichée qu'une fois, l'utilisateur doit d'abord agrandir.
         const { cols, rows } = terminalSize();
         if (!recoveryFits(cols, rows, modal.words)) break;
-        if (this.state.screen === 'onboarding' && this.state.setup.step === 'recovery') {
-          if (key === 'enter') {
-            this.state.modal = null;
-            this.state.setup.step = 'prefs';
-          } else if (key === 'esc') {
-            this.toast(t('note les 24 mots, puis ↵'), 'info');
-          }
+        // « n » (noté) seulement, après un délai : un Entrée tenu pendant la
+        // vérification du mot de passe fermait la clé avant qu'on la voie.
+        if (key !== 'n' && key !== 'N') {
+          if (key === 'enter' || key === 'esc') this.toast(t('note les 24 mots, puis n'), 'info');
           break;
         }
-        if (key === 'esc' || key === 'enter') {
-          this.state.modal = null;
-          this.state.screen = 'main';
-          void this.act(() => this.refresh());
+        if (Date.now() - modal.openedAt < RECOVERY_ARM_MS) break;
+        closeModal(this.state);
+        if (this.state.screen === 'onboarding' && this.state.setup.step === 'recovery') {
+          this.state.setup.step = 'prefs';
+          break;
         }
+        this.state.screen = 'main';
+        // Verrouillé pendant la lecture des mots : retour à l'écran de déverrouillage.
+        if (!this.state.unlocked) this.openUnlock();
+        else void this.act(() => this.refresh());
         break;
       }
       case 'init':
@@ -2619,7 +2630,7 @@ export class TuiApp {
           this.state.modal = null;
           if (words) {
             // Coffre installé par un agent : la clé de secours est neuve, et vue d'abord par son propriétaire.
-            this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne'), keep: true };
+            this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne'), openedAt: Date.now() };
             this.toast(t('mot de passe choisi'), 'ok');
             return;
           }
@@ -2700,7 +2711,7 @@ export class TuiApp {
           if (words) {
             // Un coffre provisoire change de clé maîtresse, ce qui ferme la session
             // du démon : les mots doivent survivre à ce verrouillage.
-            this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne'), keep: true };
+            this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne'), openedAt: Date.now() };
           } else {
             this.state.modal = null;
             this.toast(t('coffre récupéré — nouveau mot de passe en place'), 'ok');
@@ -2736,7 +2747,7 @@ export class TuiApp {
         try {
           const words = await this.client.rotateRecovery(password);
           modal.password = '';
-          this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne') };
+          this.state.modal = { kind: 'recovery', words, fingerprint: t('remplace l’ancienne'), openedAt: Date.now() };
         } catch (error) {
           modal.error = message(error);
         }
@@ -2973,6 +2984,7 @@ export class TuiApp {
             kind: 'recovery',
             words: created.words,
             fingerprint: created.fingerprint,
+            openedAt: Date.now(),
           };
           await this.refresh();
         } catch (error) {

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Sauvegardes : copie vérifiée, relecture avec mot de passe, restauration. */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readAudit } from '../src/audit.ts';
 import { createBackup, restoreBackup, verifyBackup } from '../src/backup.ts';
 import { openDb, SCHEMA_VERSION, setMeta } from '../src/db.ts';
+import { readUnlockState, unlockStatePath } from '../src/unlockLimit.ts';
 import { executeAdminOp, executeOp } from '../src/ops.ts';
 import { addItem, changeMasterPassword, initVault, unlockVault, type VaultContext } from '../src/vault.ts';
 import { stopDaemonOrFail, tryCall, socketPath } from '../src/broker/client.ts';
@@ -17,6 +18,7 @@ import { removeDir } from './support/rm.ts';
 const ROOT = join(import.meta.dir, '..');
 const PASSWORD = 'correct horse battery staple';
 const LOCAL = { kind: 'local' } as const;
+const describeDelay = (home: string): number => Math.max(0, readUnlockState(home).lockedUntil - Date.now());
 const dirs: string[] = [];
 
 afterEach(async () => {
@@ -160,6 +162,44 @@ describe('restauration', () => {
 
     const result = await restoreBackup(ctx.path, dest, PASSWORD);
     expect(result.active_tokens.map((token) => token.name)).toEqual(['ci-bot']);
+  });
+
+  test('un coffre abîmé est remplacé, et ses fichiers gardés tels quels', async () => {
+    const { home, ctx } = await setup();
+    const dest = join(home, 'b.db');
+    createBackup(ctx, dest, LOCAL);
+    ctx.db.close();
+    const garbage = Buffer.alloc(8192, 0x5a);
+    writeFileSync(ctx.path, garbage);
+    rmSync(`${ctx.path}-wal`, { force: true });
+    rmSync(`${ctx.path}-shm`, { force: true });
+
+    const result = await restoreBackup(ctx.path, dest, PASSWORD);
+    expect(result.previous_unreadable).toBe(true);
+    expect(readFileSync(result.previous)).toEqual(garbage);
+    expect(readdirSync(home).filter((name) => name.includes('.restauration'))).toEqual([]);
+
+    const restored = await unlockVault(openDb(ctx.path), ctx.path, PASSWORD);
+    expect(((await executeOp(restored, { op: 'get', name: 'github' })) as ItemFull).value).toBe('v1');
+    restored.db.close();
+  });
+
+  test('pendant un délai après des mots de passe faux, rien n’est remplacé', async () => {
+    const { home, ctx } = await setup();
+    const dest = join(home, 'b.db');
+    createBackup(ctx, dest, LOCAL);
+    addItem(ctx, { name: 'apres', type: 'note', value: 'x', tags: [] });
+    ctx.db.close();
+    const current = openDb(ctx.path);
+    while (describeDelay(home) === 0) await unlockVault(current, ctx.path, 'faux').catch(() => undefined);
+    current.close();
+
+    await expect(restoreBackup(ctx.path, dest, PASSWORD)).rejects.toThrow(/trop de tentatives|too many/);
+    expect(readdirSync(home).filter((name) => /restauration|remplace/.test(name))).toEqual([]);
+    rmSync(unlockStatePath(home), { force: true });
+    const still = await unlockVault(openDb(ctx.path), ctx.path, PASSWORD);
+    expect(((await executeOp(still, { op: 'get', name: 'apres' })) as ItemFull).value).toBe('x');
+    still.db.close();
   });
 
   test('une sauvegarde illisible ne remplace rien', async () => {

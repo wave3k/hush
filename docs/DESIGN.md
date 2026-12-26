@@ -803,7 +803,8 @@ The master password is never stored, hence never recovered. The **recovery key**
 - `hush restore-backup <file>`: verifies the backup, closes the session, keeps the
   current vault alongside (`vault.db.avant-restauration-…`), then replaces it.
   Also works on a brand-new machine. The restore is recorded in the restored
-  vault's log.
+  vault's log. A damaged vault is kept as it is under that name; while a delay is
+  running after wrong passwords, nothing is replaced.
 - After a restore, a token revoked **after** the backup becomes valid again: Hush
   lists the active tokens so they can be revoked.
 - Forgotten password **and** lost vault: `restore-backup` requires the backup's

@@ -21,7 +21,7 @@ import { safeText } from '../text.ts';
 import { TuiClient } from '../tui/client.ts';
 import { GRANT_TTL_CHOICES, GRANT_USES_CHOICES, onlyDeleted, sameRequestView } from '../tui/state.ts';
 import { itemForm, itemOptions, newPassword, passwordForm, read, tokenOptions, type Form } from './forms.ts';
-import { clampSelection, forget, goTo, handleKey, initialState, open, paste, PAGES, type Act, type Command, type Modal, type Page, type State } from './model.ts';
+import { clampSelection, forget, goTo, handleKey, initialState, open, paste, PAGES, visible, type Act, type Command, type Modal, type Page, type State } from './model.ts';
 import { Painter } from './painter.ts';
 import { nextRequest, openRequest, sheet, type RequestView } from './request.ts';
 import { animating, paint, type Zone } from './screens.ts';
@@ -106,8 +106,12 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
     try {
       const [items, everything] = await Promise.all([client.list(false), client.list(true)]);
       if (mine !== session) return;
+      // La liste est triée par date de changement : la sélection suit le secret, pas la ligne.
+      const selected = visible(state)[state.sel]?.id;
       state.items = items;
       state.trash = onlyDeleted(everything);
+      const at = visible(state).findIndex((item) => item.id === selected);
+      if (at >= 0) state.sel = at;
       clampSelection(state);
     } finally {
       if (mine === session) state.loading = false;

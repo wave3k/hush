@@ -77,6 +77,7 @@ import {
   type ContextEntry,
 } from './config.ts';
 import { rpcContext, rpcTo } from './remote.ts';
+import { checkArguments } from './cliOptions.ts';
 import { buildAuditExport, parseWhen, writeAuditExport } from './auditExport.ts';
 import { DEFAULT_TOKEN_TTL, describeScope, describeToken, parseTtl, readWithToken, type TokenInfo, SENSITIVE_TYPES, tokenCovers } from './tokens.ts';
 import { LIMITS } from './limits.ts';
@@ -136,6 +137,10 @@ function parseArgs(argv: string[]): Parsed {
       list.push(String(value));
       flags.tag = list;
     } else {
+      // Deux valeurs différentes : en garder une en silence jetterait l'autre.
+      if (Object.hasOwn(flags, key) && flags[key] !== value) {
+        throw new HushError(t('--{key} est donné deux fois avec des valeurs différentes', { key }));
+      }
       flags[key] = value;
     }
   };
@@ -159,7 +164,10 @@ function parseArgs(argv: string[]): Parsed {
 
       const eq = body.indexOf('=');
       if (eq >= 0) {
-        setFlag(body.slice(0, eq), body.slice(eq + 1));
+        const key = body.slice(0, eq);
+        // « --yes=true » restait une chaîne, donc sans effet.
+        if (BOOLEAN_FLAGS.has(key)) throw new HushError(t('--{key} ne prend pas de valeur', { key }));
+        setFlag(key, body.slice(eq + 1));
         continue;
       }
 
@@ -1140,6 +1148,7 @@ async function cmdRestoreBackup(flags: Record<string, FlagValue>, positional: st
   ui.out(`${ui.ok('✓')} ${t('Coffre restauré depuis {path}', { path: ui.bright(result.path) })}`);
   printBackupCheck(result);
   if (result.previous) ui.out(ui.dim(t('  Ancien coffre gardé : {previous}', { previous: result.previous })));
+  if (result.previous_unreadable) ui.out(ui.warn(t('  L’ancien coffre était illisible : ses fichiers sont gardés tels quels.')));
   ui.out(ui.dim(t('  Session fermée : eval "$(hush unlock)" pour en rouvrir une.')));
   if (result.active_tokens.length) {
     ui.out();
@@ -1633,6 +1642,10 @@ async function cmdTokenCreate(flags: Record<string, FlagValue>): Promise<void> {
   const tags = (flags.tag as string[] | undefined) ?? [];
   const items = parseCsv(flags.item);
   const types = parseCsv(flags.type);
+  // « --type "$VIDE" » ne doit pas devenir « aucune restriction ».
+  for (const [key, list] of [['item', items], ['type', types]] as const) {
+    if (flags[key] !== undefined && list.length === 0) throw new HushError(t('--{key} est vide', { key }));
+  }
   const ttlSeconds = parseTtl(typeof flags.ttl === 'string' ? flags.ttl : DEFAULT_TOKEN_TTL);
 
   const uses =
@@ -1741,8 +1754,7 @@ async function cmdTokenList(flags: Record<string, FlagValue>): Promise<void> {
     tokens.map((token) => [
       token.id.slice(0, 8),
       token.name,
-      [...token.tags.map((tag) => `tag:${tag}`), ...token.items.map((item) => `item:${item}`)]
-        .join(',') || '—',
+      describeScope({ ...token, sensitiveOk: token.sensitive_ok !== false }) || '—',
       ui.formatDate(token.expires_at),
       token.uses_left === null ? t('illimité') : String(token.uses_left),
       t(token.status),
@@ -1884,6 +1896,9 @@ async function cmdToken(flags: Record<string, FlagValue>, positional: string[]):
  * reste possible, avec un avertissement en terminal.
  */
 async function valueFromFlags(flags: Record<string, FlagValue>): Promise<string | undefined> {
+  if (flags['value-stdin'] === true && flags.value !== undefined && flags.value !== '-') {
+    throw new HushError(t('--value et --value-stdin ne vont pas ensemble'));
+  }
   if (flags['value-stdin'] === true || flags.value === '-') {
     const raw = await readAllStdinLimited(LIMITS.value + 2);
     if (raw === null) throw new HushError(t('la valeur dépasse la limite ({value} caractères)', { value: LIMITS.value }));
@@ -1898,6 +1913,9 @@ async function valueFromFlags(flags: Record<string, FlagValue>): Promise<string 
 
 async function editPatchFrom(flags: Record<string, FlagValue>): Promise<EditPatch> {
   const patch: EditPatch = {};
+  if (flags.tag !== undefined && flags['clear-tags'] === true) {
+    throw new HushError(t('--tag et --clear-tags ne vont pas ensemble'));
+  }
 
   const value = await valueFromFlags(flags);
   if (value !== undefined) patch.value = value;
@@ -2702,6 +2720,7 @@ async function main(): Promise<void> {
 
   // `hush` sans commande : la TUI est l'interface principale.
   if (command === null) {
+    checkArguments(null, positional, flags);
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       cmdHelp();
       return;
@@ -2716,6 +2735,9 @@ async function main(): Promise<void> {
     cmdHelp();
     return;
   }
+
+  // Avant tout effet : une option mal écrite ne doit pas être ignorée.
+  checkArguments(command, positional, flags);
 
   switch (command) {
     case 'tui':

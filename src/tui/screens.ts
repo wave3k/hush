@@ -2775,7 +2775,7 @@ function recoveryLayout(
 
 /**
  * Vrai si la clé de secours peut être affichée en entier. Faux à 56 × 15 : la
- * modale refuse alors de montrer 24 mots tronqués et ↵ ne doit pas les perdre.
+ * modale refuse alors de montrer 24 mots tronqués et « n » ne doit pas les perdre.
  */
 export function recoveryFits(cols: number, rows: number, words: string[]): boolean {
   if (cols < 56 || rows < 15 || words.length === 0) return false;
@@ -2828,7 +2828,7 @@ function drawRecovery(cv: Canvas, words: string[], fingerprint: string): void {
     truncate(t('empreinte du coffre : {fingerprint}', { fingerprint }), box.w - 6),
     style(C.accent, C.bgModal),
   );
-  modalKeys(cv, box, [['↵', t("j’ai noté, continuer")]]);
+  modalKeys(cv, box, [['n', t("j’ai noté, continuer")]]);
 }
 
 function drawInit(cv: Canvas, modal: Extract<Modal, { kind: 'init' }>): void {

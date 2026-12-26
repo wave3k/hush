@@ -532,8 +532,30 @@ describe('TuiApp : formulaires ouverts sur un coffre verrouillé', () => {
     expect(modalOf(inner)).toMatchObject({ kind: 'recovery', words });
     expect(screen(inner)).toContain('mot23');
 
+    // Entrée et Échap ne la ferment pas, et « n » pas avant un court délai.
+    press(inner, 'enter', 'esc', 'n');
+    expect(modalOf(inner)).toMatchObject({ kind: 'recovery', words });
+
+    modalOf(inner)!.openedAt = 0;
+    press(inner, 'n');
+    // Toujours verrouillé : on revient à l'écran de déverrouillage.
+    expect(modalOf(inner)).toMatchObject({ kind: 'unlock' });
+  });
+
+  test('toute clé de secours neuve survit au verrouillage, ctrl+l et collage compris', async () => {
+    const inner = locked({ flush: () => true, lock: async () => null });
+    inner.state.unlocked = true;
+    Object.assign(inner, { client: { rotateRecovery: async () => words, lock: async () => null, status: async () => null } });
+    inner.state.modal = { kind: 'recovery-key', password: 'x' };
     press(inner, 'enter');
-    expect(modalOf(inner)).toBeNull();
+    await settle();
+    modalOf(inner)!.openedAt = 0;
+
+    inner.handlePaste('un texte collé avec des n');
+    press(inner, 'ctrl+l');
+    await settle();
+    expect(modalOf(inner)).toMatchObject({ kind: 'recovery', words });
+    expect(screen(inner)).toContain('mot23');
   });
 
   test('depuis les coffres : appairer, créer et oublier un coffre', () => {
@@ -682,5 +704,26 @@ describe('TuiApp : collage', () => {
     const text = renderLayout(inner.state, 120, 30).text;
     expect(text).not.toContain('motdepasse-visible');
     expect(text).toContain('••••');
+  });
+});
+
+describe('TuiApp : la sélection suit le secret', () => {
+  test('après une modification, la relecture garde le même secret sélectionné', async () => {
+    const inner = internals(new TuiApp(tempHome()));
+    const item = (name: string, updated_at: number) => ({ id: name, name, type: 'note', tags: [], updated_at, deleted_at: null });
+    let items = [item('a', 3), item('b', 2), item('c', 1)];
+    Object.assign(inner, {
+      client: { status: async () => ({ unlocked: true }), contexts: () => [], list: async () => items, contextName: 'local', isRemote: false },
+    });
+    inner.state.screen = 'main';
+    inner.state.unlocked = true;
+    const refresh = () => (inner as unknown as { refresh(): Promise<void> }).refresh();
+
+    await refresh();
+    inner.state.sel = 2;
+    // « c » vient d'être modifié : la liste, triée par date, le remonte en tête.
+    items = [item('c', 4), item('a', 3), item('b', 2)];
+    await refresh();
+    expect(inner.state.sel).toBe(0);
   });
 });

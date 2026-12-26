@@ -84,6 +84,17 @@ export function openDb(path: string, opts: { create?: boolean; allowNewer?: bool
   }
 
   const db = new Database(path, { create });
+  try {
+    prepareDb(db, path, create, opts.allowNewer ?? false);
+  } catch (error) {
+    // Un fichier illisible doit pouvoir être renommé ensuite (Windows).
+    db.close();
+    throw error;
+  }
+  return db;
+}
+
+function prepareDb(db: Database, path: string, create: boolean, allowNewer: boolean): void {
   // Le démon et une commande ponctuelle peuvent écrire en même temps : on attend
   // le verrou au lieu d'échouer aussitôt avec SQLITE_BUSY. En premier, avant
   // même le passage en WAL, qui demande lui aussi un verrou à l'ouverture.
@@ -94,8 +105,7 @@ export function openDb(path: string, opts: { create?: boolean; allowNewer?: bool
     .get();
   const found = hasMeta ? Number(getMetaText(db, 'schema') ?? 0) : 0;
   const newer = found > SCHEMA_VERSION;
-  if (newer && !opts.allowNewer) {
-    db.close();
+  if (newer && !allowNewer) {
     throw new HushError(
       t('ce coffre vient d’une version plus récente de Hush (schéma {found}, cette version lit jusqu’au {supported}) — mets Hush à jour', {
         found,
@@ -121,8 +131,6 @@ export function openDb(path: string, opts: { create?: boolean; allowNewer?: bool
   // Migration idempotente : les coffres créés avec un schéma plus ancien
   // doivent continuer à s'ouvrir.
   if (!newer && (create || hasMeta)) migrate(db);
-
-  return db;
 }
 
 export function createSchema(db: Database): void {
