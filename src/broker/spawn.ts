@@ -8,8 +8,9 @@ import { HushError } from '../errors.ts';
 import { socketAlive, socketPath, tryCall } from './client.ts';
 import type { StatusPayload } from './protocol.ts';
 
-/** Dans un binaire compilé, le point d'entrée vit dans un FS virtuel. */
-const isCompiled = (): boolean => Bun.main.startsWith('/$bunfs');
+/** Dans un binaire compilé, le point d'entrée vit dans un FS virtuel : « B:\~BUN\ » sous Windows. */
+export const isCompiled = (main: string = Bun.main): boolean =>
+  main.startsWith('/$bunfs') || /^[A-Za-z]:[\\/]~BUN[\\/]/.test(main);
 
 function brokerCommand(): { cmd: string; args: string[] } {
   if (isCompiled()) {

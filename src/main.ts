@@ -257,8 +257,9 @@ async function withStore<T>(flags: Record<string, FlagValue>, op: DataOp): Promi
   const path = vaultPath(dir);
   const db = openDb(path);
   try {
-    const password = await resolvePassword(false);
+    const password = await localPassword();
     const ctx = await unlockVault(db, path, password);
+    acceptedPassword = password;
     try {
       const data = await executeOp(ctx, op, { kind: 'local' });
       return data as T;
@@ -281,10 +282,19 @@ function readWithTokenLocal<T>(dir: string, op: DataOp, token: string): T {
   }
 }
 
+/**
+ * Mot de passe qui a ouvert le coffre local, gardé le temps de la commande :
+ * « token revoke » ou « audit prune » font plusieurs opérations, et un mot de
+ * passe lu sur stdin ne se lit qu'une fois. Le distant a le sien (remote.ts).
+ */
+let acceptedPassword: string | null = null;
+
+const localPassword = async (): Promise<string> => acceptedPassword ?? (await resolvePassword(false));
+
 /** Mot de passe redemandé alors qu'une session est ouverte. */
 async function ownerPassword(): Promise<string> {
   try {
-    return await resolvePassword(false);
+    return await localPassword();
   } catch (error) {
     if (!(error instanceof AuthError)) throw error;
     throw new AuthError(
@@ -306,15 +316,18 @@ async function withAdmin<T>(flags: Record<string, FlagValue>, op: AdminDataOp): 
     if (status?.unlocked) {
       // Une session de shell s'hérite : elle ne suffit pas pour fabriquer un accès.
       const password = GRANT_OPS.has(op.op) && status.session_valid ? await ownerPassword() : undefined;
-      return call<T>(dir, { ...op, session, ...(password ? { password } : {}) });
+      const data = await call<T>(dir, { ...op, session, ...(password ? { password } : {}) });
+      if (password) acceptedPassword = password;
+      return data;
     }
   }
 
   const path = vaultPath(dir);
   const db = openDb(path);
   try {
-    const password = await resolvePassword(false);
+    const password = await localPassword();
     const ctx = await unlockVault(db, path, password);
+    acceptedPassword = password;
     try {
       return (await executeAdminOp(ctx, op, { kind: 'local' })) as T;
     } finally {
@@ -449,14 +462,31 @@ async function cmdInit(flags: Record<string, FlagValue>): Promise<void> {
   }
 }
 
-/** Ligne à évaluer par le shell, comme « ssh-agent ». */
-function sessionExport(token: string, shell: string): string {
-  if (shell === 'fish') return `set -gx ${SESSION_ENV} '${token}';`;
-  return `export ${SESSION_ENV}='${token}';`;
+/** Lignes à évaluer par chaque shell, comme « ssh-agent », pour poser et retirer le jeton. */
+const SHELLS = {
+  sh: { set: (token: string) => `export ${SESSION_ENV}='${token}';`, unset: `unset ${SESSION_ENV};` },
+  fish: { set: (token: string) => `set -gx ${SESSION_ENV} '${token}';`, unset: `set -e ${SESSION_ENV};` },
+  powershell: {
+    set: (token: string) => `$env:${SESSION_ENV} = '${token}';`,
+    unset: `Remove-Item Env:${SESSION_ENV} -ErrorAction SilentlyContinue;`,
+  },
+};
+
+const SHELL_ALIASES: Record<string, keyof typeof SHELLS> = {
+  sh: 'sh', bash: 'sh', zsh: 'sh', fish: 'fish', powershell: 'powershell', pwsh: 'powershell',
+};
+
+/** Un shell inconnu est refusé : la ligne POSIX par défaut n'y ferait rien. */
+function shellOf(flags: Record<string, FlagValue>): (typeof SHELLS)[keyof typeof SHELLS] {
+  const name = typeof flags.shell === 'string' ? flags.shell : 'sh';
+  const known = Object.hasOwn(SHELL_ALIASES, name) ? SHELL_ALIASES[name] : undefined;
+  if (!known) throw new HushError(t('shell inconnu : {name} (sh, bash, zsh, fish ou powershell)', { name }));
+  return SHELLS[known];
 }
 
 async function cmdUnlock(flags: Record<string, FlagValue>): Promise<void> {
   const dir = home(flags);
+  const shell = shellOf(flags);
   await ensureBroker(dir);
 
   const password = await resolvePassword(false);
@@ -469,8 +499,7 @@ async function cmdUnlock(flags: Record<string, FlagValue>): Promise<void> {
     return;
   }
 
-  const shell = typeof flags.shell === 'string' ? flags.shell : 'sh';
-  const line = sessionExport(token, shell);
+  const line = shell.set(token);
   const autoLock =
     status.auto_lock_seconds > 0
       ? t('auto-lock après {auto_lock_seconds} d’inactivité', { auto_lock_seconds: formatDuration(status.auto_lock_seconds) })
@@ -514,11 +543,17 @@ async function lockOrExplain(dir: string): Promise<StatusPayload | null> {
 
 async function cmdLock(flags: Record<string, FlagValue>): Promise<void> {
   const dir = home(flags);
+  const shell = shellOf(flags);
   const status = await lockOrExplain(dir);
 
   if (!status) {
     if (isJson(flags)) ui.json({ running: false, unlocked: false });
-    else ui.out(ui.dim(t('aucune session en cours')));
+    else if (process.stdout.isTTY) ui.out(ui.dim(t('aucune session en cours')));
+    else {
+      // Sous « eval », le message serait exécuté : le jeton périmé est retiré quand même.
+      process.stdout.write(`${shell.unset}\n`);
+      ui.err(ui.dim(t('aucune session en cours')));
+    }
     return;
   }
 
@@ -530,7 +565,7 @@ async function cmdLock(flags: Record<string, FlagValue>): Promise<void> {
   }
   if (!process.stdout.isTTY) {
     // « eval "$(hush lock)" » retire aussi le jeton, devenu inutile, du shell.
-    process.stdout.write(`unset ${SESSION_ENV};\n`);
+    process.stdout.write(`${shell.unset}\n`);
     ui.err(`${ui.ok('✓')} ${t('Coffre verrouillé, session fermée')}`);
     return;
   }
@@ -613,9 +648,14 @@ async function cmdDaemon(flags: Record<string, FlagValue>, positional: string[])
 
   if (action === 'stop') {
     const stopped = await callIfRunning(dir, { op: 'shutdown' });
+    if (isJson(flags)) {
+      ui.json({ running: false, stopped: stopped !== null });
+      return;
+    }
     ui.out(stopped ? `${ui.ok('✓')} ${t('démon arrêté')}` : ui.dim(t('aucun démon en cours')));
     return;
   }
+  if (action !== 'status') throw new HushError(t('usage : hush daemon [status|stop]'));
 
   const status = await tryCall<StatusPayload>(dir, { op: 'status' });
   if (isJson(flags)) {
@@ -1556,6 +1596,10 @@ async function cmdDisconnect(flags: Record<string, FlagValue>, positional: strin
   if (!removeContext(home(flags), name)) {
     throw new HushError(t('contexte inconnu : {name}', { name }));
   }
+  if (isJson(flags)) {
+    ui.json({ context: name, removed: true });
+    return;
+  }
   ui.out(`${ui.ok('✓')} ${t('contexte « {name} » oublié', { name: safeText(name) })} ${ui.dim(t('(le coffre distant garde la trace du client jusqu’à « unpair »)'))}`);
 }
 
@@ -2173,7 +2217,9 @@ async function cmdList(flags: Record<string, FlagValue>): Promise<void> {
     typeof flags.tag === 'string' ? flags.tag : Array.isArray(flags.tag) ? flags.tag[0] : null;
   const trash = flags.trash === true;
 
-  const items = await withStore<ItemSummary[]>(flags, { op: 'list', tag, trash });
+  // L'opération « list » ajoute les supprimés (la TUI en a besoin) : on trie ici.
+  const listed = await withStore<ItemSummary[]>(flags, { op: 'list', tag, trash });
+  const items = trash ? listed.filter((item) => item.deleted_at) : listed;
 
   if (isJson(flags)) {
     ui.jsonLines(items);
@@ -2188,7 +2234,7 @@ async function cmdList(flags: Record<string, FlagValue>): Promise<void> {
 
   ui.table(
     items.map((item) => [
-      item.deleted_at ? t('{name} (corbeille)', { name: item.name }) : item.name,
+      item.name,
       item.type,
       item.tags.join(',') || '—',
       ui.relativeTime(item.updated_at),
@@ -2524,7 +2570,7 @@ async function handleRpc(request: RpcRequest): Promise<unknown> {
   // Un client appairé ne profite jamais du démon déverrouillé du serveur : chaque
   // requête distante prouve la connaissance du mot de passe (refus par défaut).
   if (!request.password) {
-    throw new AuthError(t('mot de passe requis — accès distant : refus par défaut'));
+    throw new AuthError(t('mot de passe requis — accès distant : refus par défaut'), 'password_required');
   }
 
   const db = openDb(dbPath);
@@ -2565,7 +2611,7 @@ async function cmdRpc(): Promise<void> {
     rpcReply({ ok: true, data });
   } catch (error) {
     if (error instanceof HushError) {
-      rpcReply({ ok: false, error: error.message, code: error.code });
+      rpcReply({ ok: false, error: error.message, code: error.code, ...(error.reason ? { reason: error.reason } : {}) });
       return;
     }
     rpcReply({ ok: false, error: error instanceof Error ? error.message : String(error), code: 1 });
@@ -2678,7 +2724,7 @@ function cmdHelp(): void {
   ui.out(`    ${t('--name <nouveau>     ')}${t('renommer (avec edit)')}`);
   ui.out(`    --clear-tags         ${t('vider les tags (avec edit)')}`);
   ui.out(`    --version <n>        ${t('version cible (avec rollback)')}`);
-  ui.out(`    --trash              ${t('inclure la corbeille (avec list)')}`);
+  ui.out(`    --trash              ${t('voir la corbeille (avec list)')}`);
   ui.out(`    --yes                ${t('ne pas demander de confirmation')}`);
   ui.out(`    ${t('--context <nom>      ')}${t('coffre à utiliser (défaut : config)')}`);
   ui.out(`    --json               ${t('sortie machine')}`);

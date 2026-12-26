@@ -69,7 +69,9 @@ describe('démon silencieux', () => {
     const home = tempHome();
     const result = cli(home, ['lock']);
     expect(result.code).toBe(0);
-    expect(result.out).toContain('aucune session');
+    // Sortie redirigée, comme sous « eval » : la phrase va sur stderr, pas au shell.
+    expect(result.out.trim()).toBe('unset HUSH_SESSION;');
+    expect(result.err).toContain('aucune session');
   });
 
   test('hush daemon stop échoue aussi sur un démon muet', async () => {

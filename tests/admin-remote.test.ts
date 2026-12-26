@@ -41,14 +41,14 @@ async function vault(password: string): Promise<{ home: string; ctx: VaultContex
 }
 
 /** Un coffre local, un coffre « vps » appairé et sélectionné par défaut. */
-async function setup() {
+async function setup(options: { serverLang?: string } = {}) {
   const local = await vault(LOCAL_PASSWORD);
   const remote = await vault(REMOTE_PASSWORD);
   insertClient(remote.ctx.db, { id: 'ce-pc', label: 'pc', fingerprint: null, pairedAt: Date.now(), lastSeenAt: null });
   insertClient(remote.ctx.db, { id: 'vieux-portable', label: 'vieux', fingerprint: null, pairedAt: Date.now(), lastSeenAt: null });
 
   const ssh = join(tmp('hush-fake-ssh-'), 'ssh');
-  writeFileSync(ssh, `#!/bin/sh\nexec env HUSH_HOME='${remote.home}' '${process.execPath}' run '${ROOT}/src/main.ts' __rpc\n`);
+  writeFileSync(ssh, `#!/bin/sh\nexec env HUSH_HOME='${remote.home}' HUSH_LANG='${options.serverLang ?? 'fr'}' '${process.execPath}' run '${ROOT}/src/main.ts' __rpc\n`);
   chmodSync(ssh, 0o755);
 
   const config = emptyConfig();
@@ -71,7 +71,7 @@ async function setup() {
   };
 
   const tokens = (ctx: VaultContext) => listTokensFull(ctx).map(describeToken).map((t) => `${t.name}:${t.status}`);
-  return { local, remote, hush, tokens };
+  return { local: { ...local, sshPath: ssh }, remote, hush, tokens };
 }
 
 describe.skipIf(WINDOWS)('administration avec un coffre distant sélectionné', () => {
@@ -98,6 +98,26 @@ describe.skipIf(WINDOWS)('administration avec un coffre distant sélectionné', 
     expect(hush(['unpair', 'vieux-po', '--json'], { password: REMOTE_PASSWORD }).code).toBe(0);
     expect(listClients(remote.ctx.db).map((c) => c.id)).toEqual(['ce-pc']);
     expect(listClients(local.ctx.db)).toEqual([]);
+  }, 60_000);
+
+  test('un serveur en anglais demande aussi le mot de passe', async () => {
+    const { hush } = await setup({ serverLang: 'en' });
+    const listed = hush(['token', 'list', '--json'], { stdin: `${REMOTE_PASSWORD}\n` });
+    expect({ code: listed.code, err: listed.err }).toEqual({ code: 0, err: '' });
+  }, 60_000);
+
+  test('un serveur pas encore mis à jour, en anglais, est compris', async () => {
+    const { local, hush } = await setup();
+    // Ancien serveur : le refus n'a que son texte, sans « reason ».
+    writeFileSync(
+      local.sshPath,
+      '#!/bin/sh\nreq=$(cat)\ncase "$req" in\n' +
+        `  *'"password"'*) echo '{"ok":true,"data":[]}';;\n` +
+        `  *) echo '{"ok":false,"error":"password required — remote access: default deny","code":2}';;\n` +
+        'esac\n',
+    );
+    const listed = hush(['token', 'list', '--json'], { stdin: `${REMOTE_PASSWORD}\n` });
+    expect({ code: listed.code, err: listed.err }).toEqual({ code: 0, err: '' });
   }, 60_000);
 
   test('la rétention du journal refuse au lieu de viser le coffre local', async () => {

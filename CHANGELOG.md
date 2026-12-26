@@ -19,6 +19,10 @@ identifiers, so existing vaults keep opening.
   session daemon takes over (#51).
 - The terminal interface no longer opens with the session inherited from the
   shell: it asks for the master password (#51).
+- `hush list --trash` lists the trash only. It used to list live secrets too,
+  `--json` included: scripts that relied on that need a second `hush list` (#22).
+- `hush daemon` with an unknown action and `hush unlock --shell` with an unknown
+  shell exit with code 1 (#21, #27).
 
 ### Added
 
@@ -49,6 +53,22 @@ identifiers, so existing vaults keep opening.
   discard the open form (#32).
 - Both TUIs: the selection stays on the same secret when the list is reordered
   (#36).
+- Remote commands ask for the master password when the server runs in English
+  (#11).
+- `hush audit` and `hush backup` no longer fail after 1.5 s on a large audit log,
+  and a write that gets no answer in time is reported as possibly done (#14).
+- `hush_exec`: the timeout and the output limit stop the whole process tree, and
+  a subprocess that keeps the output open no longer hangs the call (#15).
+- `token revoke`, `token rotate`, `unpair` and `audit prune` work with the local
+  vault when the password is piped on stdin (#16).
+- The Windows binary can start its session daemon (#18).
+- `hush lock` accepts `--shell` and writes the line for fish or PowerShell. Under
+  `eval` with no session running, it no longer prints a sentence the shell would
+  try to execute (#21).
+- `hush disconnect` and `hush daemon stop` honour `--json` (#27).
+- Classic TUI: a new access request opens even after a postponed one was handled
+  elsewhere (#30); `Enter` revokes a paired device, as the footer says (#39); the
+  tab keys work from the Vaults screen (#40).
 
 ### Documentation
 

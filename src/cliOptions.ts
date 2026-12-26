@@ -14,7 +14,7 @@ const OPTIONS: Record<string, string[]> = {
   tui: [],
   init: ['provisional', 'allow-demo'],
   unlock: ['shell'],
-  lock: [],
+  lock: ['shell'],
   status: [],
   daemon: [],
   passwd: [],

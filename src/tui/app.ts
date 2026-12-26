@@ -68,6 +68,9 @@ export interface TuiOptions {
   context?: string;
 }
 
+/** Relecture de la file quand des demandes repoussées s'y trouvent. */
+const REQUEST_RECHECK_MS = 10_000;
+
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
@@ -100,6 +103,8 @@ export class TuiApp {
   /** Demandes repoussées (« plus tard ») : elles ne se rouvrent pas d'elles-mêmes. */
   private dismissedRequests = new Set<string>();
   private requestsPending = false;
+  /** Dernier examen de la file, tant que des demandes repoussées s'y trouvent. */
+  private requestsSeen = { pending: 0, at: 0 };
   private ready = false;
   private readonly pendingKeys: string[] = [];
   private helpReturn: Screen = 'main';
@@ -404,8 +409,17 @@ export class TuiApp {
 
       // La TUI est le canal d'approbation : une nouvelle demande s'ouvre d'elle-même.
       const pending = status?.pending_requests ?? 0;
+      // File vide : les repoussées ont été traitées ailleurs, il n'y a plus rien à retenir.
+      if (status?.pending_requests === 0) this.dismissedRequests.clear();
+      // Une demande traitée ailleurs et une nouvelle laissent le même compte : avec des
+      // repoussées, la file est relue quand le compte change, et de temps en temps.
+      const stale =
+        this.dismissedRequests.size === 0 ||
+        pending !== this.requestsSeen.pending ||
+        Date.now() - this.requestsSeen.at >= REQUEST_RECHECK_MS;
       // Jamais pendant une saisie (recherche, formulaire) : la frappe en cours irait à la demande.
-      if (unlocked && pending > this.dismissedRequests.size && !this.state.modal && !this.state.filtering) {
+      if (unlocked && pending > 0 && stale && !this.state.modal && !this.state.filtering) {
+        this.requestsSeen = { pending, at: Date.now() };
         void this.showNextRequest();
       }
     } catch {
@@ -1267,6 +1281,7 @@ export class TuiApp {
         this.quit();
         return;
       }
+      if (this.openTabForKey(key)) return;
       this.handleContexts(key);
       return;
     }
@@ -1852,6 +1867,7 @@ export class TuiApp {
       case 'j':
         this.state.clientSel = clamp(this.state.clientSel + 1, 0, Math.max(0, clients.length - 1));
         break;
+      case 'enter':
       case 'x': {
         const client = clients[this.state.clientSel];
         if (!client) return;

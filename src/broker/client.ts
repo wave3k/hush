@@ -17,8 +17,30 @@ export const socketPath = (home: string): string => join(home, 'session.sock');
 
 const TIMEOUT_MS = 1500;
 
+/**
+ * Le journal se déchiffre entrée par entrée et une sauvegarde le relit : sur un
+ * coffre ancien, plusieurs secondes. Couper avant annoncerait un échec alors que
+ * le démon termine le travail.
+ */
+const LONG_OPS = new Set(['audit', 'audit.retention', 'audit.export', 'audit.prune', 'backup']);
+const LONG_TIMEOUT_MS = 10 * 60_000;
+
+/** Ce que le démon peut avoir fait même si sa réponse n'est pas arrivée. */
+const WRITE_OPS = new Set([
+  'add', 'edit', 'rm', 'restore', 'purge', 'rollback', 'approve', 'deny', 'backup', 'audit.export', 'audit.prune',
+  'invite', 'pair', 'unpair', 'token.create', 'token.revoke', 'token.rotate', 'token.purge',
+]);
+
 /** Le déverrouillage dérive la clé (Argon2id) : il lui faut plus qu'un aller-retour. */
-const timeoutFor = (op: Request): number => (op.op === 'unlock' || op.password ? 15_000 : TIMEOUT_MS);
+export const timeoutFor = (op: Request): number => {
+  if (LONG_OPS.has(op.op)) return LONG_TIMEOUT_MS;
+  return op.op === 'unlock' || op.password ? 15_000 : TIMEOUT_MS;
+};
+
+const silentMessage = (op: Request): string =>
+  WRITE_OPS.has(op.op)
+    ? t('le démon de session n’a pas répondu à temps : l’opération a peut-être eu lieu — vérifie avant de la relancer')
+    : t('le démon de session ne répond pas');
 
 /**
  * Une requête = une connexion. C'est simple, ça évite les états partagés,
@@ -41,7 +63,7 @@ export function call<T>(home: string, op: Request): Promise<T> {
     };
 
     const timer = setTimeout(
-      () => finish(() => reject(new DaemonSilentError(t('le démon de session ne répond pas')))),
+      () => finish(() => reject(new DaemonSilentError(silentMessage(op)))),
       timeoutFor(op),
     );
 
