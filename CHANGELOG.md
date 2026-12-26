@@ -23,6 +23,8 @@ identifiers, so existing vaults keep opening.
 
 ### Fixed
 
+- `hush rollback` is refused when the old version's name now belongs to another
+  secret. It used to leave two secrets with the same name (#68).
 - Commands use the language chosen in the settings or the first launch, not only
   `HUSH_LANG` (#19).
 - Messages and labels that stayed in French in English: `hush use`, an unreadable
