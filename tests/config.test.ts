@@ -163,3 +163,17 @@ describe('config', () => {
     expect(() => parseTarget('http://x')).toThrow(/inconnue/);
   });
 });
+
+describe('nom d\'un contexte enregistré', () => {
+  const entry = (name: string): ContextEntry => ({ name, target: 'ssh://vps', clientId: 'c', label: 'l', fingerprint: 'f' });
+
+  test('un nom que la relecture refuserait n\'est jamais écrit', () => {
+    const home = tempHome();
+    upsertContext(home, entry('vps'));
+    for (const name of ['', '   ', 'a\u200bb', 'x'.repeat(65), 'local']) {
+      expect(() => upsertContext(home, entry(name))).toThrow();
+    }
+    expect(loadConfig(home).default).toBe('vps');
+    expect(Object.keys(loadConfig(home).vaults)).toEqual(['vps']);
+  });
+});

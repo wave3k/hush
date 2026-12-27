@@ -77,6 +77,7 @@ import {
   savePreferences,
   setDefault,
   upsertContext,
+  newContextName,
   type ContextEntry,
 } from './config.ts';
 import { presentPassword, rpcContext, rpcTo } from './remote.ts';
@@ -1706,8 +1707,10 @@ async function cmdConnect(flags: Record<string, FlagValue>, positional: string[]
 
   if (!host) throw new HushError(t('hôte SSH requis'));
 
-  const name =
-    typeof flags.name === 'string' ? flags.name : (positional[1] as string | undefined) ?? host;
+  // Vérifié avant l'appairage : un nom refusé ne doit pas consommer le code.
+  const name = newContextName(
+    typeof flags.name === 'string' ? flags.name : (positional[1] as string | undefined) ?? host,
+  );
 
   const probe = await rpcTo(host, { op: 'fingerprint' });
   if (!probe.ok) throw new HushError(probe.error, probe.code);
