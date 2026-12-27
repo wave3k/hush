@@ -67,6 +67,17 @@ function seed(ctx: VaultContext, old: number, recent: number): void {
 }
 
 describe('plan de rétention', () => {
+  test('après une purge, les compteurs comptent des entrées, pas des numéros', async () => {
+    const { ctx, home } = await setup();
+    seed(ctx, 5, 3);
+    const dest = join(home, 'archive.json');
+    await executeAdminOp(ctx, { op: 'audit.export', keepDays: 365, dest }, LOCAL);
+    await executeAdminOp(ctx, { op: 'audit.prune', keepDays: 365, archive: dest }, LOCAL);
+
+    const report = readAudit(ctx);
+    expect(report.anchored + report.unanchored).toBe(report.total);
+  });
+
   test('sépare les entrées anciennes des récentes', async () => {
     const { ctx } = await setup();
     seed(ctx, 5, 2);

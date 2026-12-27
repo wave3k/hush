@@ -878,7 +878,7 @@ async function cmdDoctor(flags: Record<string, FlagValue>): Promise<void> {
     const perms = report.permissions;
     ui.out(`${perms.status === 'ok' ? ui.ok('✓') : perms.status === 'warn' ? ui.warn('!') : ui.bad('✗')} ${t('droits     ')}${perms.unsupported ? ui.dim(t('non vérifiés sous Windows')) : perms.status === 'ok' ? ui.dim(t('dossier 0700, fichiers 0600')) : t(perms.status)}`);
     for (const entry of perms.entries.filter((e) => e.status !== 'ok')) {
-      ui.out(ui.warn(t('             {path} : {mode} (attendu {expected}){v}', { path: entry.path, mode: entry.mode, expected: entry.expected, v: entry.note ? ` · ${entry.note}` : '' })));
+      ui.out(ui.warn(t('             {path} : {mode} (attendu {expected}){v}', { path: entry.path, mode: entry.mode, expected: entry.expected, v: entry.note ? ` · ${t(entry.note)}` : '' })));
     }
     if (perms.status !== 'ok') ui.out(ui.dim(t('             pour corriger : hush doctor --fix-permissions')));
     ui.out(`${t('tentatives ')}${report.unlock_limiter}`);
