@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Un verrou illisible ne doit pas faire tourner l'attente à vide. */
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
-import { mkdtempSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeDir } from './support/rm.ts';
-import { unlockStatePath } from '../src/unlockLimit.ts';
+import { takeUnlockTurn, unlockStatePath } from '../src/unlockLimit.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const dirs: string[] = [];
@@ -29,4 +28,18 @@ test('un verrou illisible est attendu, sans bloquer le processus', () => {
   `;
   const proc = Bun.spawnSync(['bun', '-e', script], { cwd: ROOT, timeout: 10_000 });
   expect(proc.exitCode).toBe(0);
+}, 20_000);
+
+test('un verrou illisible et abandonné est retiré', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'hush-lock-'));
+  dirs.push(home);
+  const lock = `${unlockStatePath(home)}.lock`;
+  writeFileSync(lock, '1');
+  const old = Date.now() / 1000 - 120;
+  utimesSync(lock, old, old);
+  chmodSync(lock, 0o000);
+  const started = Date.now();
+  (await takeUnlockTurn(home))();
+  expect(Date.now() - started).toBeLessThan(5000);
+  expect(existsSync(lock)).toBe(false);
 }, 20_000);
