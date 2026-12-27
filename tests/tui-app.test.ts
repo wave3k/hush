@@ -829,6 +829,7 @@ describe('TuiApp : écrans des coffres, des appareils et des demandes', () => {
     inner.client = {
       status: async () => ({ running: true, unlocked: true, pending_requests: 1 }),
       requests: async () => [request],
+      proposals: async () => [],
     };
 
     await inner.refreshStatus();
@@ -854,6 +855,7 @@ describe('TuiApp : écrans des coffres, des appareils et des demandes', () => {
       status: async () => ({ running: true, unlocked: true, pending_requests: 2 }),
       // La plus récente d'abord, comme le coffre.
       requests: async () => [request('seconde'), request('premiere')],
+      proposals: async () => [],
     };
     const opened = async (): Promise<string | undefined> => {
       await inner.refreshStatus();
