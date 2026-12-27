@@ -596,6 +596,7 @@ Outils exposés :
 | `hush_list` | Secrets accessibles **maintenant** : noms, types, tags — jamais les valeurs |
 | `hush_get_secret` | Valeur d'un secret ; sans accès, crée une demande et attend la décision |
 | `hush_request_access` | Demande un secret (`item`) ou un tag (`tag`), avec une justification |
+| `hush_add_secret` | Propose un nouveau secret : une valeur, ou une commande dont la sortie devient la valeur sans être rendue |
 | `hush_list_grants` | Demandes de l'agent depuis son démarrage, accès accordés et usages restants |
 
 Les noms utilisent `_` et non `.` : certaines API d'outils refusent les points.
@@ -665,6 +666,11 @@ serveur, local ou distant, sur la machine où tourne `hush mcp`.
   reçoit « en attente » et rappelle plus tard.
 - La TUI n'affiche les demandes en direct que pour le coffre de la machine (via
   le démon de session) ; pour un coffre distant : `hush pending --context vps`.
+- Les **secrets proposés** (`hush_add_secret`) suivent le même chemin : chiffrés vers la
+  clé d'audit, traités dans la TUI, `hush review`, `hush approve` ou `hush deny`, et liés
+  à ce qui a été lu. Accepter demande le mot de passe maître, comme une approbation. Ils
+  ont leur propre table : une version qui ne les connaît pas ne peut pas les prendre pour
+  des demandes d'accès. Ils attendent 24 heures, 10 au plus.
 - Pas encore de `hush_get_totp` : il viendra avec les codes TOTP.
 
 ### 8.5 Session

@@ -19,6 +19,7 @@ import { markVersionSeen, openNews, pendingNews } from '../news.ts';
 import { doctorLines } from '../doctor.ts';
 import { getLocale, localeForced, setLocale, t } from '../i18n.ts';
 import { formatDate } from '../output.ts';
+import type { Proposal } from '../proposals.ts';
 import { safeText } from '../text.ts';
 import { TuiClient } from '../tui/client.ts';
 import { GRANT_TTL_CHOICES, GRANT_USES_CHOICES, onlyDeleted, sameRequestView } from '../tui/state.ts';
@@ -163,6 +164,9 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
     void Promise.all([load('tokens'), load('devices')]).catch(() => undefined);
   };
 
+  const showProposal = (proposal: Proposal): void =>
+    open(state, { kind: 'proposal', proposal, value: null, openedAt: Date.now(), busy: false, error: null });
+
   let polling = false;
   const poll = async (): Promise<void> => {
     if (polling || closed || state.locked) return;
@@ -181,6 +185,7 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
 
       // Zéro annoncé : rien à relire. Un coffre distant n'annonce rien (null).
       const pending = status.pending_requests === 0 ? [] : await client.requests(true);
+      const proposals = status.pending_requests === 0 ? [] : await client.proposals();
       if (mine !== session) return;
       const open = state.request;
       if (open) {
@@ -195,8 +200,10 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
       const held = !state.settings.requestPopup && !state.reviewing;
       const busy = state.searching || state.modal !== null || held;
       const next = busy ? undefined : nextRequest(pending, state.later);
-      state.waiting = busy ? pending.filter((request) => !state.later.has(request.id)).length : 0;
-      if (!busy && !next) state.reviewing = false;
+      state.waiting = busy ? [...pending, ...proposals].filter((entry) => !state.later.has(entry.id)).length : 0;
+      const proposal = busy || next ? undefined : proposals.reverse().find((entry) => !state.later.has(entry.id));
+      if (proposal) showProposal(proposal);
+      if (!busy && !next && !proposal) state.reviewing = false;
       if (next) state.request = { view: openRequest(next), decision: null, decidedAt: null };
     } catch (error) {
       say(message(error), 'red');
@@ -474,6 +481,33 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
         return;
       case 'act':
         return perform(command.act);
+      case 'proposal': {
+        const modal = state.modal;
+        if (modal?.kind !== 'proposal' || modal.busy) return;
+        const { id, digest, name, requester } = modal.proposal;
+        modal.busy = true;
+        try {
+          if (command.action === 'reveal') {
+            const value = await client.revealProposal(id);
+            if (mine === session && state.modal === modal) modal.value = value;
+            return;
+          }
+          if (command.action === 'accept') await client.acceptProposal(id, digest);
+          else await client.rejectProposal(id);
+        } catch (error) {
+          modal.error = message(error);
+          return;
+        } finally {
+          modal.busy = false;
+        }
+        if (mine !== session) return;
+        if (state.modal === modal) state.modal = null;
+        if (command.action === 'accept') {
+          say(t('« {name} » ajouté au coffre', { name: safeText(name) }), 'green');
+          await loadItems();
+        } else say(t('demande de {nom} refusée', { nom: safeText(requester) }));
+        return;
+      }
       case 'news': {
         const modal = state.modal;
         if (modal?.kind !== 'news') return;

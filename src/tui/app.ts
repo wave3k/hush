@@ -476,14 +476,21 @@ export class TuiApp {
     this.requestsPending = true;
     try {
       const pending = await this.client.requests(true);
+      const proposals = await this.client.proposals();
       // Les demandes traitées ailleurs (CLI) sortent de la liste des repoussées.
-      const ids = new Set(pending.map((request) => request.id));
+      const ids = new Set([...pending, ...proposals].map((entry) => entry.id));
       for (const id of this.dismissedRequests) if (!ids.has(id)) this.dismissedRequests.delete(id);
       if (force) this.dismissedRequests.clear();
 
       const next = pending.reverse().find((request) => !this.dismissedRequests.has(request.id));
       if (next && (!this.state.modal || force)) {
         this.state.modal = requestModal(next);
+        this.render();
+        return;
+      }
+      const proposal = proposals.reverse().find((entry) => !this.dismissedRequests.has(entry.id));
+      if (proposal && (!this.state.modal || force)) {
+        this.state.modal = { kind: 'proposal', proposal, value: null, openedAt: Date.now() };
         this.render();
       } else if (force) {
         this.toast(t('aucune demande d’accès en attente'), 'info');
@@ -492,6 +499,58 @@ export class TuiApp {
       if (force) this.fail(error);
     } finally {
       this.requestsPending = false;
+    }
+  }
+
+  private modalProposal(modal: Extract<Modal, { kind: 'proposal' }>, key: string): void {
+    // Même règle que pour une demande d'accès : rien de ce qui était en train d'être tapé.
+    if (key !== 'esc' && Date.now() - modal.openedAt < REQUEST_ARM_MS) return;
+    modal.error = undefined;
+    const { proposal } = modal;
+    const decide = (action: () => Promise<void>, done: string): void => {
+      void this.act(async () => {
+        try {
+          await action();
+        } catch (error) {
+          modal.error = message(error);
+          return;
+        }
+        if (this.state.modal === modal) closeModal(this.state);
+        await this.refresh();
+        this.toast(done, 'ok');
+      });
+    };
+    switch (key) {
+      case 'esc':
+        this.dismissedRequests.add(proposal.id);
+        closeModal(this.state);
+        this.toast(t('demande repoussée — v pour la rouvrir'), 'info');
+        return;
+      case 'g':
+        if (modal.value !== null) {
+          modal.value = null;
+          return;
+        }
+        void this.act(async () => {
+          const value = await this.client.revealProposal(proposal.id);
+          // Verrouillé ou fermé pendant la lecture : la valeur ne revient pas à l'écran.
+          if (this.state.modal === modal) modal.value = value;
+        });
+        return;
+      case 'x':
+      case 'n':
+        decide(() => this.client.rejectProposal(proposal.id), t('demande de {nom} refusée', { nom: proposal.requester }));
+        return;
+      case 'o':
+        if (proposal.exists) {
+          modal.error = t('ce nom est déjà pris (corbeille comprise) : impossible à ajouter');
+          return;
+        }
+        decide(() => this.client.acceptProposal(proposal.id, proposal.digest), t('« {name} » ajouté au coffre', { name: proposal.name }));
+        return;
+      case 'enter':
+        modal.error = t('o pour ajouter, x pour refuser');
+        return;
     }
   }
 
@@ -2523,6 +2582,9 @@ export class TuiApp {
         break;
       case 'form':
         this.modalForm(modal, key);
+        break;
+      case 'proposal':
+        this.modalProposal(modal, key);
         break;
       case 'request':
         this.modalRequest(modal, key);

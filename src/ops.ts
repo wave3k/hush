@@ -44,6 +44,7 @@ import {
   listRequests,
   type AccessRequest,
 } from './requests.ts';
+import { acceptProposal, getProposal, listProposals, rejectProposal, revealProposal, type Proposal } from './proposals.ts';
 
 const grantDetail = (request: AccessRequest): string => {
   const token = request.token;
@@ -192,14 +193,18 @@ export type AdminDataOp =
   | { op: 'audit.prune'; keepDays: number; archive: string; dryRun?: boolean }
   | { op: 'requests'; pendingOnly?: boolean }
   | { op: 'approve'; id: string; digest: string; ttlSeconds?: number | null; uses?: number | null; allowSensitive?: boolean }
-  | { op: 'deny'; id: string };
+  | { op: 'deny'; id: string }
+  | { op: 'proposals'; pendingOnly?: boolean }
+  | { op: 'proposal.reveal'; id: string }
+  | { op: 'proposal.accept'; id: string; digest: string }
+  | { op: 'proposal.reject'; id: string };
 
-export const ADMIN_DATA_OPS = new Set(['invite', 'clients', 'unpair', 'token.create', 'token.list', 'token.revoke', 'token.rotate', 'token.purge', 'audit', 'backup', 'audit.retention', 'audit.export', 'audit.prune', 'requests', 'approve', 'deny']);
+export const ADMIN_DATA_OPS = new Set(['invite', 'clients', 'unpair', 'token.create', 'token.list', 'token.revoke', 'token.rotate', 'token.purge', 'audit', 'backup', 'audit.retention', 'audit.export', 'audit.prune', 'requests', 'approve', 'deny', 'proposals', 'proposal.reveal', 'proposal.accept', 'proposal.reject']);
 
 export const isAdminDataOp = (op: { op: string }): op is AdminDataOp => ADMIN_DATA_OPS.has(op.op);
 
 /** Inventaires sans valeur d'audit. Un export d'archive, lui, est consigné. */
-const UNLOGGED_ADMIN = new Set(['clients', 'token.list', 'requests', 'audit.retention', 'audit.prune']);
+const UNLOGGED_ADMIN = new Set(['clients', 'token.list', 'requests', 'proposals', 'audit.retention', 'audit.prune']);
 
 function adminItem(ctx: VaultContext, op: AdminDataOp): { id?: string; name?: string } | null {
   switch (op.op) {
@@ -215,6 +220,14 @@ function adminItem(ctx: VaultContext, op: AdminDataOp): { id?: string; name?: st
       try {
         const request = getRequest(ctx, op.id);
         return { id: op.id, name: describeTarget(request) };
+      } catch {
+        return { id: op.id };
+      }
+    case 'proposal.reveal':
+    case 'proposal.accept':
+    case 'proposal.reject':
+      try {
+        return { id: op.id, name: getProposal(ctx, op.id).name };
       } catch {
         return { id: op.id };
       }
@@ -349,6 +362,18 @@ function runAdmin(ctx: VaultContext, op: AdminDataOp, actor?: AuditActor): unkno
     case 'deny':
       return denyRequest(ctx, op.id);
 
+    case 'proposals':
+      return listProposals(ctx, { pendingOnly: op.pendingOnly === true });
+
+    case 'proposal.reveal':
+      return revealProposal(ctx, op.id);
+
+    case 'proposal.accept':
+      return acceptProposal(ctx, op.id, op.digest);
+
+    case 'proposal.reject':
+      return rejectProposal(ctx, op.id);
+
     case 'audit': {
       const report = readAudit(ctx, op.filter ?? {});
       const names = new Map<string, string | null>();
@@ -362,7 +387,7 @@ function runAdmin(ctx: VaultContext, op: AdminDataOp, actor?: AuditActor): unkno
 }
 
 export async function executeAdminOp(ctx: VaultContext, op: AdminDataOp, actor?: AuditActor): Promise<unknown> {
-  if (op.op === 'token.create' || op.op === 'token.rotate' || op.op === 'approve') assertNotProvisional(ctx.db);
+  if (op.op === 'token.create' || op.op === 'token.rotate' || op.op === 'approve' || op.op === 'proposal.accept') assertNotProvisional(ctx.db);
   // VACUUM INTO refuse de tourner dans une transaction : la sauvegarde consigne elle-même.
   if (op.op === 'backup') {
     try {
@@ -391,7 +416,9 @@ export async function executeAdminOp(ctx: VaultContext, op: AdminDataOp, actor?:
             ? t('nouveau jeton {created}', { created })
             : op.op === 'approve'
               ? grantDetail(result as AccessRequest)
-              : null;
+              : op.op === 'proposal.accept' || op.op === 'proposal.reject'
+                ? t('proposé par {requester}', { requester: (result as Proposal).requester })
+                : null;
         const target = op.op === 'token.create' ? { ...item, id: created! } : item;
         // Consulter le journal est consigné après coup : le rapport rendu ne s'inclut pas lui-même.
         appendAudit(ctx.db, { actor, action: op.op, item: target, outcome: 'ok', detail }, ctx);

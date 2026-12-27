@@ -208,6 +208,12 @@ by default, because another program of your account can draw a similar window; [
 threat model](THREAT-MODEL.md#the-approval-window) says what that means. `hush review`
 asks the same questions in the terminal you are in.
 
+Agents can also propose new secrets, with `hush_add_secret`: a key they just created,
+or the output of a command such as `openssl rand -hex 32`, which then goes to the
+vault without going through the agent. Nothing enters the vault until you accept it,
+in the same places as an access request, and a proposal never replaces an existing
+secret.
+
 With a vault on a server as your default (`hush use vps`), `hush mcp` still runs
 on your PC and reads that vault over SSH. The agent's access requests land on the
 server, you approve them from your PC (`hush approve`, or the terminal interface),

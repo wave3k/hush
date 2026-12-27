@@ -28,7 +28,9 @@ import {
 } from '../config.ts';
 import { openDb } from '../db.ts';
 import { HushError } from '../errors.ts';
-import type { ItemFull, ItemSummary } from '../ops.ts';
+import type { AdminDataOp, ItemFull, ItemSummary } from '../ops.ts';
+import type { Proposal } from '../proposals.ts';
+import { fetchProposals } from '../review.ts';
 import { vaultPath } from '../paths.ts';
 import { fingerprint } from '../pairing.ts';
 import { rpcTo } from '../remote.ts';
@@ -473,6 +475,26 @@ export class TuiClient {
   async deny(id: string): Promise<AccessRequest> {
     const op = { op: 'deny' as const, id };
     return this.remoteEntry ? this.rpc<AccessRequest>(op) : this.local<AccessRequest>(op);
+  }
+
+  private admin<T>(op: AdminDataOp): Promise<T> {
+    return this.remoteEntry ? this.rpc<T>(op) : this.local<T>(op);
+  }
+
+  proposals(): Promise<Proposal[]> {
+    return fetchProposals((op) => this.admin(op), { pendingOnly: true });
+  }
+
+  async revealProposal(id: string): Promise<string> {
+    return (await this.admin<{ value: string }>({ op: 'proposal.reveal', id })).value;
+  }
+
+  async acceptProposal(id: string, digest: string): Promise<void> {
+    await this.admin({ op: 'proposal.accept', id, digest });
+  }
+
+  async rejectProposal(id: string): Promise<void> {
+    await this.admin({ op: 'proposal.reject', id });
   }
 
   async clients(): Promise<ClientInfo[]> {

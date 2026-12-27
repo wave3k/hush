@@ -11,6 +11,7 @@ import type { ItemFull, ItemSummary } from './ops.ts';
 import { vaultPath } from './paths.ts';
 import { rpcRaw } from './remote.ts';
 import { createRequest, openGrant, pollRequest, type RequestInput, type RequestState, type RequestStatus } from './requests.ts';
+import { checkProposal, createProposal, pollProposal, type ProposalInput } from './proposals.ts';
 import { authenticateToken, readWithToken, tokenCovers, type TokenInfo } from './tokens.ts';
 
 /**
@@ -29,6 +30,10 @@ export interface McpBackend {
   readonly label: string;
   createRequest(body: RequestInput, publicRaw: Uint8Array): Promise<string>;
   pollRequest(id: string, privateKey: KeyObject, publicRaw: Uint8Array): Promise<RequestState>;
+  /** Lève si une proposition serait refusée. Rien n'est déposé. */
+  checkProposal(input: ProposalInput): Promise<void>;
+  createProposal(input: ProposalInput, value: string, publicRaw: Uint8Array): Promise<string>;
+  pollProposal(id: string, publicRaw: Uint8Array): Promise<RequestStatus>;
   /** Ce jeton ouvre-t-il ce secret ? Sans rien consommer. */
   canRead(token: string, name: string): Promise<boolean>;
   read(token: string, name: string): Promise<ItemFull>;
@@ -61,6 +66,18 @@ export class LocalBackend implements McpBackend {
 
   async pollRequest(id: string, privateKey: KeyObject, publicRaw: Uint8Array): Promise<RequestState> {
     return pollRequest(this.vault(), id, privateKey, publicRaw);
+  }
+
+  async checkProposal(input: ProposalInput): Promise<void> {
+    checkProposal(this.vault(), input);
+  }
+
+  async createProposal(input: ProposalInput, value: string, publicRaw: Uint8Array): Promise<string> {
+    return createProposal(this.vault(), input, value, publicRaw);
+  }
+
+  async pollProposal(id: string, publicRaw: Uint8Array): Promise<RequestStatus> {
+    return pollProposal(this.vault(), id, publicRaw);
   }
 
   async canRead(token: string, name: string): Promise<boolean> {
@@ -117,6 +134,20 @@ export class RemoteBackend implements McpBackend {
     // Le jeton arrive scellé pour notre clé : il ne s'ouvre qu'ici.
     const token = data.grant_enc ? openGrant(privateKey, publicRaw, id, Buffer.from(data.grant_enc, 'base64')) : null;
     return { status: data.status, token, expires_at: data.expires_at };
+  }
+
+  async checkProposal(input: ProposalInput): Promise<void> {
+    await rpcRaw(this.entry, { op: 'proposal.create', proposal: input, dry: true });
+  }
+
+  async createProposal(input: ProposalInput, value: string, publicRaw: Uint8Array): Promise<string> {
+    const pubkey = Buffer.from(publicRaw).toString('base64');
+    return (await rpcRaw<{ id: string }>(this.entry, { op: 'proposal.create', proposal: input, value, pubkey })).id;
+  }
+
+  async pollProposal(id: string, publicRaw: Uint8Array): Promise<RequestStatus> {
+    const pubkey = Buffer.from(publicRaw).toString('base64');
+    return (await rpcRaw<{ status: RequestStatus }>(this.entry, { op: 'proposal.poll', id, pubkey })).status;
   }
 
   async canRead(token: string, name: string): Promise<boolean> {

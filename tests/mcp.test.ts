@@ -177,6 +177,7 @@ describe('serveur MCP', () => {
       ...(execAllowed().enabled ? ['hush_exec'] : []),
       'hush_get_secret',
       'hush_request_access',
+      'hush_add_secret',
       'hush_list_grants',
     ]);
     // Noms compatibles avec les API qui refusent les points.

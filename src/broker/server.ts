@@ -14,6 +14,7 @@ import { verifyIntegrity } from '../integrity.ts';
 import { executeAdminOp, executeOp, isAdminDataOp, isDataOp } from '../ops.ts';
 import { fingerprint } from '../pairing.ts';
 import { maintainKeys } from '../tokens.ts';
+import { countProposals } from '../proposals.ts';
 import { countPending } from '../requests.ts';
 import { appendAudit, auditQuietly, type AuditActor } from '../audit.ts';
 import { socketAlive, socketPath } from './client.ts';
@@ -126,7 +127,7 @@ export async function startBroker(home: string): Promise<void> {
         unlocked && autoLockSeconds > 0 ? Math.max(0, Math.ceil(autoLockSeconds - elapsed)) : null,
       // Même le nombre d'items est réservé au détenteur d'une session.
       items: ctx && valid ? countItems(ctx.db) : null,
-      pending_requests: ctx && valid ? countPending(ctx.db) : null,
+      pending_requests: ctx && valid ? countPending(ctx.db) + countProposals(ctx.db) : null,
       session_valid: valid,
     };
   };
@@ -298,7 +299,7 @@ export async function startBroker(home: string): Promise<void> {
           // Les TUI relisent les demandes toutes seules, et n'importe quel agent
           // peut en déposer : cette lecture ne repousse pas l'auto-lock.
           if (isAdminDataOp(op)) {
-            return { ok: true, data: await executeAdminOp(op.op === 'requests' ? ctx! : touch(), op, actor) };
+            return { ok: true, data: await executeAdminOp(op.op === 'requests' || op.op === 'proposals' ? ctx! : touch(), op, actor) };
           }
           if (isDataOp(op)) return { ok: true, data: await executeOp(touch(), op, actor) };
           throw new HushError(t('opération inconnue'));

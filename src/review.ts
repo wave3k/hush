@@ -9,7 +9,8 @@ import { t } from './i18n.ts';
 import type { AdminDataOp } from './ops.ts';
 import * as ui from './output.ts';
 import { describeClaim, describeTarget, type AccessRequest } from './requests.ts';
-import { safeText } from './text.ts';
+import { proposalRows, type Proposal } from './proposals.ts';
+import { safeLines, safeText } from './text.ts';
 import { parseTtl } from './tokens.ts';
 
 const PASSWORD_TRIES = 3;
@@ -58,14 +59,67 @@ export const sensitiveLine = (request: AccessRequest): string =>
 
 const isYes = (answer: string): boolean => answer.trim().toLowerCase() === t('oui');
 
+type Call = ReviewVault['call'];
+
+/**
+ * Les secrets proposés. Un coffre distant plus ancien ne connaît pas l'opération :
+ * il n'a alors aucune proposition.
+ */
+export async function fetchProposals(call: Call, options: { pendingOnly: boolean }): Promise<Proposal[]> {
+  try {
+    return await call<Proposal[]>({ op: 'proposals', ...options });
+  } catch (error) {
+    if (error instanceof HushError) return [];
+    throw error;
+  }
+}
+
+/** Ajouter le secret proposé, le refuser, ou y revenir. La valeur ne s'affiche que sur demande. */
+export async function decideProposal(vault: { call: Call }, io: ReviewIo, proposal: Proposal): Promise<keyof ReviewResult> {
+  io.say('');
+  for (const { label, text, tone } of proposalRows(proposal)) {
+    const line = `  ${label.padEnd(12)}${text}`;
+    io.say(tone === 'amber' ? ui.warn(line) : tone === 'dim' ? ui.dim(line) : line);
+  }
+  io.say('');
+  for (;;) {
+    const answer = (await io.ask(t('[a] ajouter · [v] voir la valeur · [r] refuser · [Entrée] plus tard : '))).trim().toLowerCase();
+    if (answer === '') return 'later';
+    if (answer === 'v') {
+      const { value } = await vault.call<{ value: string }>({ op: 'proposal.reveal', id: proposal.id });
+      io.say(safeLines(value));
+    } else if (answer === 'r' || answer === 'd') {
+      await vault.call({ op: 'proposal.reject', id: proposal.id });
+      io.say(`${ui.ok('✓')} ${t('Demande {id} refusée', { id: proposal.id })}`);
+      return 'denied';
+    } else if (answer === 'a') {
+      if (proposal.exists) {
+        io.say(ui.warn(t('ce nom est déjà pris (corbeille comprise) : impossible à ajouter')));
+        continue;
+      }
+      await vault.call({ op: 'proposal.accept', id: proposal.id, digest: proposal.digest });
+      io.say(`${ui.ok('✓')} ${t('« {name} » ajouté au coffre', { name: safeText(proposal.name) })}`);
+      return 'approved';
+    }
+  }
+}
+
+/** Les demandes d'accès, puis les secrets proposés : les premières expirent bien plus tôt. */
+type Pending = AccessRequest | Proposal;
+
+async function fetchPending(vault: ReviewVault): Promise<Pending[]> {
+  const requests = await vault.call<AccessRequest[]>({ op: 'requests', pendingOnly: true });
+  return [...(await fetchProposals(vault.call, { pendingOnly: true })), ...requests];
+}
+
 /** Demande le mot de passe et lit les demandes. Null : l'humain a laissé vide. */
-async function open(vault: ReviewVault, io: ReviewIo): Promise<AccessRequest[] | null> {
+async function open(vault: ReviewVault, io: ReviewIo): Promise<Pending[] | null> {
   for (let left = PASSWORD_TRIES; ; left -= 1) {
     const password = await io.askHidden(t('Mot de passe maître (vide : plus tard) : '));
     if (!password) return null;
     vault.usePassword(password);
     try {
-      return await vault.call<AccessRequest[]>({ op: 'requests', pendingOnly: true });
+      return await fetchPending(vault);
     } catch (error) {
       vault.usePassword(null);
       // Code 2 : refus. Un coffre distant ne rend pas une AuthError, seulement son code.
@@ -159,7 +213,7 @@ export async function review(vault: ReviewVault, io: ReviewIo): Promise<ReviewRe
     const request = pending.filter((entry) => !skipped.has(entry.id)).at(-1);
     if (!request) return result;
     try {
-      const outcome = await decide(vault, io, request);
+      const outcome = request.kind === 'add' ? await decideProposal(vault, io, request) : await decide(vault, io, request);
       if (outcome !== 'again') result[outcome] += 1;
       if (outcome === 'later') skipped.add(request.id);
     } catch (error) {
@@ -167,6 +221,6 @@ export async function review(vault: ReviewVault, io: ReviewIo): Promise<ReviewRe
       if (!(error instanceof HushError)) throw error;
       io.say(ui.bad(error.message));
     }
-    pending = await vault.call<AccessRequest[]>({ op: 'requests', pendingOnly: true });
+    pending = await fetchPending(vault);
   }
 }

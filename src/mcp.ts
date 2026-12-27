@@ -3,7 +3,7 @@ import { t } from './i18n.ts';
 import { StringDecoder } from 'node:string_decoder';
 import { envVar } from './env.ts';
 import { HushError } from './errors.ts';
-import { checkEnvName, defaultEnvName, runCaptured } from './exec.ts';
+import { checkEnvName, defaultEnvName, redactSecret, runCaptured } from './exec.ts';
 import type { ItemFull, ItemSummary } from './ops.ts';
 import { LocalBackend, type McpBackend } from './mcpBackend.ts';
 import {
@@ -13,7 +13,9 @@ import {
   type RequestKind,
   type RequestStatus,
 } from './requests.ts';
+import { PROPOSAL_VALUE_MAX, type ProposalInput } from './proposals.ts';
 import { generateKeyPair } from './sealed.ts';
+import { ITEM_TYPES } from './vault.ts';
 import { nameKey } from './limits.ts';
 import { VERSION } from './version.ts';
 
@@ -74,6 +76,12 @@ interface OwnRequest {
   /** Jeton accordé, en mémoire seulement. */
   token: string | null;
   createdAt: number;
+}
+
+interface OwnProposal {
+  id: string;
+  name: string;
+  status: RequestStatus;
 }
 
 interface ToolResult {
@@ -182,6 +190,45 @@ const tools = (withExec: boolean) => [
     },
   },
   {
+    name: 'hush_add_secret',
+    description: t(
+      "Propose un nouveau secret (clé que tu viens de créer, mot de passe généré…). Il n'entre dans le coffre que si l'humain l'accepte, et ne remplace jamais un secret existant. Tu n'y as pas accès ensuite : demande-le comme les autres.",
+    ) + (withExec ? ` ${t("Préfère « command » à « value » : la commande tourne ici, sa sortie devient la valeur et ne t'est pas rendue.")}` : ''),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: t('Nom du secret, sans espace') },
+        type: { type: 'string', enum: [...ITEM_TYPES], description: t('Type du secret (défaut api_token)') },
+        ...(withExec
+          ? {
+              command: {
+                type: 'array',
+                items: { type: 'string' },
+                minItems: 1,
+                maxItems: MAX_ARGV,
+                description: t('Commande dont la sortie est la valeur, ex. ["openssl", "rand", "-hex", "32"]. Pas de shell.'),
+              },
+              timeout_seconds: {
+                type: 'integer',
+                minimum: 1,
+                maximum: MAX_EXEC_SECONDS,
+                description: t('Durée maximale de la commande (défaut {default_exec_seconds} s)', { default_exec_seconds: DEFAULT_EXEC_SECONDS }),
+              },
+            }
+          : {}),
+        value: { type: 'string', description: t('La valeur, si tu la connais déjà') },
+        tags: { type: 'array', items: { type: 'string' } },
+        username: { type: 'string' },
+        url: { type: 'string' },
+        notes: { type: 'string' },
+        reason: { type: 'string', description: t("Pourquoi (montré à l'humain)") },
+        wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SECONDS, description: t('Attente de la décision (défaut 0)') },
+      },
+      required: ['name', 'reason'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'hush_list_grants',
     description: t('Les demandes de cet agent depuis son démarrage et les accès accordés (durée, usages restants).'),
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -198,6 +245,9 @@ export interface ApprovalWindow {
 export class HushMcp {
   private readonly keys = generateKeyPair();
   private readonly requests = new Map<string, OwnRequest>();
+  private readonly proposals = new Map<string, OwnProposal>();
+  /** Noms dont la commande tourne : deux appels simultanés ne créent pas deux clés. */
+  private readonly proposing = new Set<string>();
   private readonly envToken = envVar('TOKEN') || null;
   private readonly backend: McpBackend;
   requester = 'mcp';
@@ -221,6 +271,9 @@ export class HushMcp {
       request.status = state.status;
       request.token = state.token;
     }
+    for (const proposal of this.proposals.values()) {
+      if (proposal.status === 'pending') proposal.status = await this.backend.pollProposal(proposal.id, this.keys.publicRaw);
+    }
   }
 
   private async request(kind: RequestKind, target: string, reason: string, claim: Claim = {}): Promise<OwnRequest> {
@@ -242,16 +295,20 @@ export class HushMcp {
     const id = await this.backend.createRequest({ kind, target, reason, requester: this.requester, ...claim }, this.keys.publicRaw);
     const request: OwnRequest = { id, kind, target, reason, usage, status: 'pending', token: null, createdAt: Date.now() };
     this.requests.set(id, request);
-    // Une seule fois par demande déposée, jamais en attendant la réponse.
+    this.notify();
+    return request;
+  }
+
+  /** Une seule fois par demande déposée, jamais en attendant la réponse. */
+  private notify(): void {
     try {
       this.window?.open();
     } catch {
       /* la demande est déposée : elle se traite aussi sans fenêtre */
     }
-    return request;
   }
 
-  private async wait(request: OwnRequest, seconds: number): Promise<void> {
+  private async wait(request: { status: RequestStatus }, seconds: number): Promise<void> {
     const deadline = Date.now() + seconds * 1000;
     await this.refresh();
     while (request.status === 'pending' && Date.now() < deadline) {
@@ -309,6 +366,8 @@ export class HushMcp {
           return await this.execSecret(args);
         case 'hush_request_access':
           return await this.requestAccess(args);
+        case 'hush_add_secret':
+          return await this.addSecret(args);
         case 'hush_list_grants':
           return await this.listGrants();
         default:
@@ -321,7 +380,7 @@ export class HushMcp {
 
   private async status(): Promise<ToolResult> {
     await this.refresh();
-    const pending = [...this.requests.values()].filter((r) => r.status === 'pending').length;
+    const pending = [...this.requests.values(), ...this.proposals.values()].filter((r) => r.status === 'pending').length;
     const warning = sessionWarning();
     return text(
       JSON.stringify(
@@ -413,29 +472,21 @@ export class HushMcp {
     const item = typeof args.item === 'string' ? args.item.trim() : '';
     if (!item) return text(t('paramètre « item » requis'), true);
 
-    const command = args.command;
-    if (
-      !Array.isArray(command) ||
-      command.length === 0 ||
-      command.length > MAX_ARGV ||
-      !command.every((part) => typeof part === 'string' && part.length > 0 && part.length <= MAX_ARG_CHARS && !part.includes('\0'))
-    ) {
-      return text(t('« command » : liste de 1 à {max} chaînes non vides (le programme puis ses arguments, sans shell)', { max: MAX_ARGV }), true);
-    }
+    const command = readCommand(args.command);
 
     // Le nom de variable est contrôlé avant de sortir le secret du coffre.
     const viaStdin = args.stdin === true;
     const envName = viaStdin ? null : checkEnvName(typeof args.env_name === 'string' && args.env_name ? args.env_name : defaultEnvName(item));
     const reason = typeof args.reason === 'string' ? args.reason : '';
-    const timeout = Math.max(1, Math.min(MAX_EXEC_SECONDS, typeof args.timeout_seconds === 'number' ? Math.floor(args.timeout_seconds) : DEFAULT_EXEC_SECONDS));
+    const timeout = clampTimeout(args.timeout_seconds);
 
     const got = await this.acquire(item, reason, clampWait(args.wait_seconds, DEFAULT_WAIT_SECONDS), {
       tool: 'hush_exec',
-      command: command as string[],
+      command,
     });
     if ('content' in got) return got;
 
-    const run = await runCaptured({ command: command as string[], value: got.value, envName, timeoutMs: timeout * 1000 });
+    const run = await runCaptured({ command, value: got.value, envName, timeoutMs: timeout * 1000 });
     return text(
       JSON.stringify(
         {
@@ -451,6 +502,76 @@ export class HushMcp {
       ),
       run.exitCode !== 0 || run.timedOut,
     );
+  }
+
+  /**
+   * Dépose une proposition. Avec « command », la valeur va de la commande au coffre
+   * sans passer par l'agent : ni sa sortie ni une erreur ne la rendent.
+   */
+  private async addSecret(args: Record<string, unknown>): Promise<ToolResult> {
+    const str = (key: string): string => (typeof args[key] === 'string' ? (args[key] as string) : '');
+    const name = str('name').trim();
+    if (!name) return text(t('paramètre « name » requis'), true);
+    const hasCommand = args.command !== undefined;
+    if (hasCommand === (args.value !== undefined)) return text(t('précise soit « value », soit « command »'), true);
+    if (args.tags !== undefined && !(Array.isArray(args.tags) && args.tags.every((tag) => typeof tag === 'string'))) {
+      return text(t('« tags » : une liste de chaînes'), true);
+    }
+
+    await this.refresh();
+    const key = nameKey(name);
+    const existing = [...this.proposals.values()].find((entry) => entry.status === 'pending' && nameKey(entry.name) === key);
+    if (existing) return this.proposed(existing);
+    if (this.proposing.has(key)) return text(t('« {name} » est déjà en cours de proposition', { name }), true);
+
+    const input: ProposalInput = {
+      name,
+      type: str('type'),
+      tags: (args.tags as string[] | undefined) ?? [],
+      username: str('username'),
+      url: str('url'),
+      notes: str('notes'),
+      reason: str('reason'),
+      requester: this.requester,
+    };
+    this.proposing.add(key);
+    let proposal: OwnProposal;
+    try {
+      let value = str('value');
+      if (hasCommand) {
+        const gate = execAllowed();
+        if (!gate.enabled) return text(t('« command » est désactivé ici ({reason})', { reason: gate.reason }), true);
+        input.command = readCommand(args.command);
+        // Avant de lancer : une commande peut créer une clé qu'on ne saurait plus où mettre.
+        await this.backend.checkProposal(input);
+        const got = await captureValue(input.command, clampTimeout(args.timeout_seconds) * 1000);
+        if ('content' in got) return got;
+        value = got.value;
+      }
+      const id = await this.backend.createProposal(input, value, this.keys.publicRaw);
+      proposal = { id, name, status: 'pending' };
+      this.proposals.set(id, proposal);
+    } finally {
+      this.proposing.delete(key);
+    }
+    this.notify();
+    await this.wait(proposal, clampWait(args.wait_seconds, 0));
+    return this.proposed(proposal);
+  }
+
+  private proposed({ id, name, status }: OwnProposal): ToolResult {
+    switch (status) {
+      case 'approved':
+        return text(t('« {name} » est dans le coffre. Pour t’en servir, demande-le comme les autres (hush_exec).', { name }));
+      case 'denied':
+        return text(t('L’humain a refusé d’ajouter « {name} » ({id}).', { name, id }), true);
+      case 'expired':
+        return text(t('La proposition « {name} » ({id}) a expiré sans réponse : sa valeur est effacée.', { name, id }), true);
+      default:
+        return text(
+          t('« {name} » est proposé ({id}) et attend la réponse de l’humain, pendant 24 h. Ne relance pas l’outil : hush_list_grants dira où ça en est.', { name, id }),
+        );
+    }
   }
 
   private async requestAccess(args: Record<string, unknown>): Promise<ToolResult> {
@@ -503,6 +624,9 @@ export class HushMcp {
           : {}),
       });
     }
+    for (const proposal of this.proposals.values()) {
+      rows.push({ request: proposal.id, target: `+ ${proposal.name}`, status: statusLabel(proposal.status) });
+    }
     if (this.envToken) rows.unshift({ request: '—', target: 'HUSH_TOKEN', status: (await this.backend.inspect(this.envToken)) ? t('actif') : t('inutilisable') });
     return text(rows.length ? JSON.stringify(rows, null, 2) : t('Aucune demande depuis le démarrage.'));
   }
@@ -553,6 +677,45 @@ export class HushMcp {
         return fail(-32601, t('méthode inconnue : {method}', { method: msg.method }));
     }
   }
+}
+
+/** Le programme puis ses arguments, tels que l'agent les a donnés. */
+function readCommand(command: unknown): string[] {
+  if (
+    !Array.isArray(command) ||
+    command.length === 0 ||
+    command.length > MAX_ARGV ||
+    !command.every((part) => typeof part === 'string' && part.length > 0 && part.length <= MAX_ARG_CHARS && !part.includes('\0'))
+  ) {
+    throw new HushError(t('« command » : liste de 1 à {max} chaînes non vides (le programme puis ses arguments, sans shell)', { max: MAX_ARGV }));
+  }
+  return command as string[];
+}
+
+const clampTimeout = (value: unknown): number =>
+  Math.max(1, Math.min(MAX_EXEC_SECONDS, typeof value === 'number' ? Math.floor(value) : DEFAULT_EXEC_SECONDS));
+
+/** La sortie d'une commande, ou l'erreur à rendre à l'agent, qui ne la contient jamais. */
+async function captureValue(command: string[], timeoutMs: number): Promise<{ value: string } | ToolResult> {
+  const run = await runCaptured({ command, value: '', envName: null, timeoutMs });
+  const value = run.stdout.replace(/\r?\n$/, '');
+  const failed = run.timedOut
+    ? t('la commande n’a pas fini à temps')
+    : run.exitCode !== 0
+      ? t('la commande a échoué (code {code})', { code: run.exitCode })
+      : run.truncated || value.length > PROPOSAL_VALUE_MAX
+        ? t('la sortie est trop longue pour être un secret')
+        : !value.trim()
+          ? t('la commande n’a rien écrit sur sa sortie standard')
+          : /[\0\ufffd]/.test(value)
+            ? t('la sortie n’est pas du texte')
+            : null;
+  if (failed === null) return { value };
+  const stderr = redactSecret(run.stderr, value).text.trim().slice(0, 2000);
+  return text(
+    [t('Rien n’a été proposé : {reason}. Sa sortie standard n’est pas montrée.', { reason: failed }), stderr].filter(Boolean).join('\n'),
+    true,
+  );
 }
 
 function clampWait(value: unknown, fallback: number): number {

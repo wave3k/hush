@@ -78,6 +78,25 @@ An approval creates a token for the secret or the tag. It is not tied to the too
 or the command the agent announced, and `hush_exec` masks the value in the output
 on a best-effort basis only. Treat an approval as giving the agent the secret.
 
+### What accepting a proposed secret means
+
+`hush_add_secret` lets an agent propose a secret. It is encrypted to the vault's audit
+public key, stays out of the vault until you accept it, and only creates: a name already
+taken, trash included, cannot be accepted. The agent is not told that a name is taken.
+
+- **The value is the agent's choice.** It can propose a key it controls under a
+  convincing name. Look at the name, and at the value if in doubt, before accepting.
+- A value the agent passes itself has been through its context: treat it as known to
+  the agent. With a command, Hush sends the output straight to the vault and never
+  returns it, but an agent that can run commands could also have run that one itself.
+- The command runs before you are asked, on the machine where `hush mcp` runs, under
+  the same rule as `hush_exec` (`HUSH_MCP_EXEC`). Denying the proposal does not undo
+  what it did, such as a key created at a provider.
+- The agent gets no access to the secret it proposed. A token you gave for a tag does
+  cover it if it carries that tag: check the tags.
+- At most 10 proposals wait at a time. An answer, or 24 hours without one, erases the
+  value.
+
 ### The approval window
 
 With `hush window on`, `hush mcp` opens a terminal window when an agent files a

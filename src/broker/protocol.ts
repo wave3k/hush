@@ -32,7 +32,11 @@ export type AdminOp =
   | { op: 'audit.prune'; keepDays: number; archive: string; dryRun?: boolean }
   | { op: 'requests'; pendingOnly?: boolean }
   | { op: 'approve'; id: string; digest: string; ttlSeconds?: number | null; uses?: number | null; allowSensitive?: boolean }
-  | { op: 'deny'; id: string };
+  | { op: 'deny'; id: string }
+  | { op: 'proposals'; pendingOnly?: boolean }
+  | { op: 'proposal.reveal'; id: string }
+  | { op: 'proposal.accept'; id: string; digest: string }
+  | { op: 'proposal.reject'; id: string };
 
 export type Op = AdminOp | DataOp;
 
@@ -48,7 +52,7 @@ export type Request = Op & { session?: string; password?: string };
  * seule une session ouverte avec `grant` (la TUI, qui ne l'exporte jamais) en est
  * dispensée de redonner le mot de passe.
  */
-export const GRANT_OPS = new Set(['approve', 'token.create', 'token.rotate']);
+export const GRANT_OPS = new Set(['approve', 'token.create', 'token.rotate', 'proposal.accept']);
 
 /** Opérations que le démon sert sans jeton de session. */
 export const SESSIONLESS_OPS = new Set(['ping', 'status', 'fingerprint', 'unlock', 'lock', 'shutdown']);

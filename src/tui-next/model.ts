@@ -8,8 +8,9 @@ import type { AuditReport } from '../audit.ts';
 import type { ClientInfo } from '../broker/protocol.ts';
 import type { ItemFull, ItemSummary } from '../ops.ts';
 import type { TokenSummary } from '../tokens.ts';
-import { CLIPBOARD_CHOICES, nextAutoLock } from '../tui/state.ts';
+import { CLIPBOARD_CHOICES, nextAutoLock, REQUEST_ARM_MS } from '../tui/state.ts';
 import type { VersionInfo } from '../vault.ts';
+import type { Proposal } from '../proposals.ts';
 import { latestNews, type News, type NewsLink } from '../news.ts';
 import { t } from '../i18n.ts';
 import { detailSheet } from './layout.ts';
@@ -72,6 +73,8 @@ export type Modal =
   | { kind: 'history'; name: string; versions: VersionInfo[] | null; sel: number }
   /** Nouveautés de la version. `failed` : le navigateur ne s'est pas ouvert, on montre l'adresse. */
   | { kind: 'news'; news: News; failed: NewsLink | null }
+  /** Secret proposé par un agent. `value` : sa valeur, une fois demandée. */
+  | { kind: 'proposal'; proposal: Proposal; value: string | null; openedAt: number; busy: boolean; error: string | null }
   | { kind: 'help' };
 
 export interface State {
@@ -246,6 +249,7 @@ export type Command =
   | { kind: 'act'; act: Act }
   | { kind: 'setting'; id: 'autolock' | 'clipboard' | 'language' | Toggle }
   | { kind: 'news'; link: NewsLink }
+  | { kind: 'proposal'; action: 'accept' | 'reject' | 'reveal' }
   | { kind: 'decide'; decision: 'approve' | 'deny' };
 
 export interface Key {
@@ -334,6 +338,25 @@ function modalKey(state: State, modal: Modal, key: Key, size: { cols: number; ro
         now,
       );
     }
+    return REDRAW;
+  }
+  if (modal.kind === 'proposal') {
+    if (modal.busy) return NONE;
+    if (key.name === 'escape') {
+      state.later.add(modal.proposal.id);
+      state.toast = { text: t('demande repoussée — v pour la rouvrir'), tone: 'dim', at: now, until: now + 3000 };
+      return close();
+    }
+    if (now - modal.openedAt < REQUEST_ARM_MS) return NONE;
+    modal.error = null;
+    if (key.name === 'x' || key.name === 'n') return { kind: 'proposal', action: 'reject' };
+    if (key.name === 'g') {
+      if (modal.value === null) return { kind: 'proposal', action: 'reveal' };
+      modal.value = null;
+    } else if (key.name === 'o') {
+      if (!modal.proposal.exists) return { kind: 'proposal', action: 'accept' };
+      modal.error = t('ce nom est déjà pris (corbeille comprise) : impossible à ajouter');
+    } else modal.error = t('o pour ajouter, x pour refuser');
     return REDRAW;
   }
   if (modal.kind === 'news') {
