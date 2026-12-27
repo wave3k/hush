@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
+import { DEFAULT_PREFERENCES,
   emptyConfig,
   loadConfig,
   parseTarget,
@@ -137,7 +137,7 @@ describe('config', () => {
     savePreferences(home, { autoLockSeconds: 300, clipboardClearSeconds: 15, lang: '' });
 
     const config = loadConfig(home);
-    expect(config.preferences).toEqual({ autoLockSeconds: 300, clipboardClearSeconds: 15, lang: '', approvalWindow: false });
+    expect(config.preferences).toEqual({ ...DEFAULT_PREFERENCES, autoLockSeconds: 300, clipboardClearSeconds: 15 });
     expect(config.vaults.vps).toEqual(entry);
 
     upsertContext(home, { ...entry, name: 'homelab', target: 'ssh://homelab' }, false);

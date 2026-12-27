@@ -281,7 +281,7 @@ Walkthrough to test:
 8. `p`: paired devices: `x` revokes.
 9. `a`: audit log: chain status at the top, `↑` / `↓` for the detail of an entry,
    `d` shows only refusals, `r` reloads.
-10. `s`: settings: auto-lock, change the password, new recovery key, diagnostics
+10. `s`: settings: auto-lock, clipboard, on/off switches, change the password, new recovery key, diagnostics
     (`s` in the diagnostics reseals a tampered vault, after confirmation).
 11. `f`: from the locked screen: forgotten password, with the 24 words.
 12. `^l`: locks; the daemon's auto-lock also closes the session.
@@ -292,6 +292,8 @@ Checks:
 - the banner shows `auto-lock mm:ss` and the countdown goes down ("no auto-lock"
   if auto-lock is set to "never");
 - a copied value disappears from the clipboard after the chosen delay;
+- after removing `last_version` from `config.toml`, the next opening shows what's
+  new, once; `s` and `g` open the changelog in the browser;
 - settings actions on the master key are refused on a remote vault: they are run
   on the vault's machine;
 - after `^l`, `hush status` must say "no session in progress";
@@ -476,7 +478,7 @@ hush token list                   # the granted access is a token, revocable
 | `HUSH_REMOTE_BIN` | binary name on the server (default `hush`) |
 | `HUSH_LANG` | `fr` (default) or `en`; takes precedence over `[preferences]` |
 | `HUSH_TUI` | `next` opens the experimental interface (Linux x64) |
-| `HUSH_MOTION` | `0` turns off the animations of the experimental interface |
+| `HUSH_MOTION` | `0` turns off the animations of the experimental interface; takes precedence over `[preferences]` |
 | `HUSH_MCP_EXEC` | `1` allows `hush_exec` when `hush mcp` runs over SSH on the vault's machine |
 | `HUSH_SSH_REUSE` | `0` opens one SSH connection per remote call; by default one stays open for 60 s and is shared (about 0.4 s per call instead of 2–3 s) |
 

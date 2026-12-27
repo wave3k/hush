@@ -7,7 +7,7 @@ import { safeText } from '../text.ts';
 import type { TokenSummary } from '../tokens.ts';
 import { width } from '../tui/canvas.ts';
 import { dealt, gauge, slideIn, windowStart, type Zone } from './layout.ts';
-import { SETTINGS, type Setting, type State } from './model.ts';
+import { isToggle, SETTINGS, type Setting, type State } from './model.ts';
 import { spinner } from './motion.ts';
 import type { Color, Painter } from './painter.ts';
 
@@ -178,40 +178,58 @@ export function devices(p: Painter, state: State, now: number, zones: Zone[]): v
 const SETTING_LABEL: Record<Setting, () => string> = {
   autolock: () => t('Verrouillage automatique'),
   clipboard: () => t('Effacement du presse-papiers'),
+  requestPopup: () => t('Ouverture auto des demandes'),
+  approvalWindow: () => t('Fenêtre d’approbation'),
   language: () => t('Langue'),
+  animations: () => t('Animations'),
+  mouse: () => t('Souris'),
+  whatsNew: () => t('Nouveautés après mise à jour'),
+  news: () => t('Voir les nouveautés'),
   passwd: () => t('Changer le mot de passe'),
   doctor: () => t('Diagnostic'),
 };
 
 const SECTIONS: Partial<Record<Setting, () => string>> = {
   autolock: () => t('Session'),
+  requestPopup: () => t('Agents'),
   language: () => t('Interface'),
   passwd: () => t('Coffre'),
 };
 
 export function settings(p: Painter, state: State, now: number, zones: Zone[]): void {
   title(p, state, now, t('Réglages'), t('←→ changer · ↵ ouvrir'));
-  const value: Record<Setting, string> = {
-    autolock: state.settings.autoLockMinutes ? `‹ ${state.settings.autoLockMinutes} min ›` : `‹ ${t('jamais')} ›`,
-    clipboard: state.settings.clipboardSeconds ? `‹ ${state.settings.clipboardSeconds} s ›` : `‹ ${t('jamais')} ›`,
-    language: `‹ ${getLocale() === 'fr' ? 'Français' : 'English'} ›`,
-    passwd: '↵',
-    doctor: '↵',
+  const value = (id: Setting): string => {
+    if (id === 'autolock') return state.settings.autoLockMinutes ? `‹ ${state.settings.autoLockMinutes} min ›` : `‹ ${t('jamais')} ›`;
+    if (id === 'clipboard') return state.settings.clipboardSeconds ? `‹ ${state.settings.clipboardSeconds} s ›` : `‹ ${t('jamais')} ›`;
+    if (id === 'language') return `‹ ${getLocale() === 'fr' ? 'Français' : 'English'} ›`;
+    if (isToggle(id)) return `‹ ${state.settings[id] ? t('activé') : t('désactivé')} ›`;
+    return '↵';
   };
-  const compact = p.rows < 17;
+
+  type Line = { section: string } | { id: Setting; index: number } | null;
+  const list = (compact: boolean): Line[] =>
+    SETTINGS.flatMap((id, index): Line[] => {
+      const section = SECTIONS[id];
+      return [...(section ? [...(index && !compact ? [null] : []), { section: section() }] : []), { id, index }];
+    });
+  const room = p.rows - 5;
+  const lines = list(false).length > room ? list(true) : list(false);
+  // Le réglage choisi reste à l'écran : la liste défile s'il le faut.
+  const chosen = lines.findIndex((line) => line && 'id' in line && line.index === state.rows.settings);
+  const first = windowStart(lines.length, chosen, room);
   const shift = slideIn(state, now);
-  let y = compact ? 3 : 4;
-  SETTINGS.slice(0, Math.min(SETTINGS.length, dealt(state, SETTINGS.length, now))).forEach((id, index) => {
-    const section = SECTIONS[id];
-    if (section) {
-      if (index && !compact) y += 1;
-      p.put(2 + shift, y, section(), 'accent');
-      y += 1;
+  lines.slice(first, first + Math.min(room, dealt(state, room, now))).forEach((line, offset) => {
+    if (!line) return;
+    const y = 3 + offset;
+    if ('section' in line) {
+      p.put(2 + shift, y, line.section, 'accent');
+      return;
     }
-    const active = index === state.rows.settings;
-    const bg = row(p, zones, y, index, active);
-    p.put(4 + shift, y, SETTING_LABEL[id](), active ? 'bright' : 'text', { bg, max: 34 });
-    p.put(40, y, value[id], active ? 'accent' : 'dim', { bg });
-    y += 1;
+    const active = line.index === state.rows.settings;
+    const bg = row(p, zones, y, line.index, active);
+    p.put(4 + shift, y, SETTING_LABEL[line.id](), active ? 'bright' : 'text', { bg, max: 34 });
+    p.put(40, y, value(line.id), active ? 'accent' : 'dim', { bg });
   });
+  if (first > 0) p.put(p.cols - 2, 3, '↑', 'accent');
+  if (first + room < lines.length) p.put(p.cols - 2, 2 + room, '↓', 'accent');
 }

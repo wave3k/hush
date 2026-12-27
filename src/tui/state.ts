@@ -7,6 +7,8 @@ import type { AccessRequest } from '../requests.ts';
 import type { ItemFull, ItemSummary } from '../ops.ts';
 import type { TokenSummary } from '../tokens.ts';
 import type { ItemType, VersionInfo } from '../vault.ts';
+import type { NewsLink, News } from '../news.ts';
+import { DEFAULT_PREFERENCES, type Preferences } from '../config.ts';
 import type { ContextView } from './client.ts';
 
 export type SetupStep =
@@ -152,6 +154,8 @@ export type Modal =
       error?: string;
     }
   | { kind: 'notice'; title: string; lines: string[] }
+  /** Nouveautés de la version. `failed` : le navigateur ne s'est pas ouvert, on montre l'adresse. */
+  | { kind: 'news'; news: News; failed: NewsLink | null }
   | { kind: 'rename'; from: string; input: string; error?: string }
   | { kind: 'token-create'; fields: TokenDraft; focus: number; error?: string }
   | { kind: 'passwd'; current: string; next: string; confirm: string; focus: 0 | 1 | 2; error?: string; forced?: boolean }
@@ -195,6 +199,7 @@ export function needsSession(modal: Modal): boolean {
     case 'connect':
     case 'init':
     case 'rename':
+    case 'news':
       return false;
     case 'confirm':
       return modal.action.kind !== 'disconnect' && modal.action.kind !== 'reseal';
@@ -212,7 +217,13 @@ export interface Toast {
 export type SettingsItem =
   | 'autolock'
   | 'rotate-autolock'
+  | 'clipboard'
+  | 'request-popup'
+  | 'approval-window'
   | 'language'
+  | 'mouse'
+  | 'whats-new'
+  | 'news'
   | 'passwd'
   | 'recovery-key'
   | 'recover'
@@ -230,7 +241,13 @@ export function settingsLabel(item: SettingsItem): string {
 const SETTINGS_SOURCE: Record<SettingsItem, string> = {
   autolock: 'Verrouillage automatique',
   'rotate-autolock': 'Appliquer maintenant',
+  clipboard: 'Effacement du presse-papiers',
+  'request-popup': 'Ouverture auto des demandes',
+  'approval-window': 'Fenêtre d’approbation',
   language: 'Langue',
+  mouse: 'Souris',
+  'whats-new': 'Nouveautés après mise à jour',
+  news: 'Voir les nouveautés',
   passwd: 'Changer le mot de passe',
   'recovery-key': 'Nouvelle clé de secours',
   recover: 'Mot de passe oublié',
@@ -245,7 +262,19 @@ export interface SettingsView {
   vaultPath: string;
   /** Langue de l'interface, appliquée à chaud. */
   lang: Locale;
+  /** Réglages enregistrés sur ce poste. */
+  preferences: Preferences;
 }
+
+/** Les réglages à deux positions, et la préférence qu'ils changent. */
+export const TOGGLES = {
+  'request-popup': 'requestPopup',
+  'approval-window': 'approvalWindow',
+  mouse: 'mouse',
+  'whats-new': 'whatsNew',
+} as const satisfies Partial<Record<SettingsItem, keyof Preferences>>;
+
+export const isToggle = (item: SettingsItem): item is keyof typeof TOGGLES => item in TOGGLES;
 
 export interface Hit {
   action: 'item' | 'folder' | 'tab' | 'button';
@@ -341,6 +370,7 @@ export const initialViewState = (): ViewState => ({
     hostname: '',
     vaultPath: '',
     lang: 'fr',
+    preferences: { ...DEFAULT_PREFERENCES },
   },
   settingsSel: 0,
   hover: null,
@@ -413,6 +443,7 @@ export function closeModal(state: ViewState): void {
       break;
     case 'history':
     case 'notice':
+    case 'news':
     case 'request':
       break;
   }
@@ -436,7 +467,13 @@ export const mouseAt = (x: number, y: number, hit: Hit | null = null, scroll: -1
 export const SETTINGS_ITEMS: SettingsItem[] = [
   'autolock',
   'rotate-autolock',
+  'clipboard',
+  'request-popup',
+  'approval-window',
   'language',
+  'mouse',
+  'whats-new',
+  'news',
   'passwd',
   'recovery-key',
   'recover',

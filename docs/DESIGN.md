@@ -466,6 +466,14 @@ On the client side (`~/.hush/config.toml`):
 [preferences]
 auto_lock_seconds = 900        # 0 = never; 1 day at most
 clipboard_clear_seconds = 30   # 0 = never; 1 hour at most
+# The lines below are written only when they differ from the default.
+lang = "en"                    # French when absent
+approval_window = true         # a terminal opens on an agent's request (off)
+request_popup = false          # requests wait for `v` in the TUI (on)
+mouse = false                  # clicks and wheel in the TUI (on)
+animations = false             # TUI next only (on)
+whats_new = false              # the panel shown after an update (on)
+last_version = "0.2.6"         # last version opened here
 ```
 
   An out-of-range value falls back to the default. The `HUSH_AUTO_LOCK` and
@@ -501,9 +509,15 @@ navigable:
   for refusals (`d`);
 - **settings** (`s`): auto-lock (applied immediately and persisted), master
   password change, new recovery key,
+  clipboard clearing, language, on/off switches (requests opening by themselves,
+  approval window, mouse, what's new),
   forgotten password (`f` from the locked screen), diagnostics and resealing.
   Actions on the master key are performed on the vault's machine.
-- **agent access requests**: they open by themselves, with the agent, the target
+- **what's new**: the first opening after an update shows a few lines about the
+  version, once. `s` opens the full changelog on the site, `g` the GitHub release;
+  over SSH or without a browser, the address is shown instead. The lines ship in
+  the program (`src/news.ts`): nothing is downloaded.
+- **agent access requests**: they open by themselves (unless turned off), with the agent, the target
   secret and its reason; `o` grants (lifetime and uses adjustable with `← →`),
   `x` refuses, `esc` postpones, `v` reopens. Never Enter, and no key is taken for
   1.5 s after it opens: a keystroke already in flight grants nothing. The modal

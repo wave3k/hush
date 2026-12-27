@@ -4,6 +4,7 @@ import { t } from '../i18n.ts';
 import { safeLines } from '../text.ts';
 import { doctorLines } from '../doctor.ts';
 import { describeClaim } from '../requests.ts';
+import { newsUrl } from '../news.ts';
 import type { AuditOutcome } from '../audit.ts';
 import { formatDate, relativeTime } from '../output.ts';
 import {
@@ -25,6 +26,8 @@ import {
   FORM_LABELS,
   SETTINGS_ITEMS,
   settingsLabel,
+  isToggle,
+  TOGGLES,
   tokenFields,
   TOKEN_FIELD_COUNT,
   TOKEN_SELECTS,
@@ -172,6 +175,13 @@ function drawChrome(cv: Canvas, state: ViewState, title: string): void {
 
   if (title) {
     cv.put(3, HEADER_ROWS - 1, truncate(title, W - 6), style(C.dim));
+  }
+  // Une demande repoussée, ou qui ne s'ouvre pas d'elle-même, reste annoncée.
+  const pending = state.unlocked ? (state.status?.pending_requests ?? 0) : 0;
+  if (pending > 0) {
+    const text = state.screen === 'main' ? `● ${t('{n} en attente · v', { n: pending })}` : `● ${t('{n} en attente', { n: pending })}`;
+    const x = W - width(text) - 3;
+    if (x > 3 + Math.min(width(title), W - 6) + 1) cv.put(x, HEADER_ROWS - 1, text, style(C.amber));
   }
 
   cv.put(0, H - 1, '└', style(C.border));
@@ -2291,7 +2301,7 @@ function drawSettings(cv: Canvas, state: ViewState): void {
   drawChrome(cv, state, t('Réglages'));
   const W = cv.width;
   const x = 3;
-  const labelW = Math.min(28, Math.max(18, W - x - 16));
+  const labelW = Math.min(34, Math.max(18, W - x - 16));
 
   const top = HEADER_ROWS;
   const counter = `${state.settingsSel + 1}/${SETTINGS_ITEMS.length}`;
@@ -2304,8 +2314,15 @@ function drawSettings(cv: Canvas, state: ViewState): void {
     { header: t('SESSION') },
     { item: 'autolock' },
     { item: 'rotate-autolock' },
+    { item: 'clipboard' },
+    { header: t('AGENTS') },
+    { item: 'request-popup' },
+    { item: 'approval-window' },
     { header: t('INTERFACE') },
     { item: 'language' },
+    { item: 'mouse' },
+    { item: 'whats-new' },
+    { item: 'news' },
     { header: t('COFFRE') },
     { item: 'passwd' },
     { item: 'recovery-key' },
@@ -2331,7 +2348,13 @@ function drawSettings(cv: Canvas, state: ViewState): void {
             ? state.settings.lang === 'en'
               ? 'English'
               : 'Français'
-            : '↵';
+            : item === 'clipboard'
+              ? formatClipboard(state.settings.preferences.clipboardClearSeconds)
+              : isToggle(item)
+                ? state.settings.preferences[TOGGLES[item]]
+                  ? t('activé')
+                  : t('désactivé')
+                : '↵';
     cv.put(x, y, selected ? '▸' : ' ', style(C.accent, bg));
     cv.put(x + 2, y, padEnd(settingsLabel(item), labelW - 2), style(selected || hovered ? C.bright : C.text, bg));
     cv.put(x + labelW + 1, y, truncate(value, W - x - labelW - 4), style(selected ? C.accent : C.dim, bg, selected));
@@ -2475,6 +2498,9 @@ function drawModal(cv: Canvas, state: ViewState, modal: Modal): void {
       break;
     case 'notice':
       drawNotice(cv, modal.title, modal.lines);
+      break;
+    case 'news':
+      drawNews(cv, state, modal);
       break;
     case 'rename':
       drawRename(cv, modal);
@@ -3335,6 +3361,37 @@ function drawNotice(cv: Canvas, title: string, lines: string[]): void {
       t('… {n} de plus', { n: lines.length - shown.length }),
       style(C.amber, C.bgModal),
     );
+  }
+  modalKeys(cv, box, [['esc', t('fermer')]]);
+}
+
+/** L'essentiel de la version, et deux boutons vers le changelog complet. */
+function drawNews(cv: Canvas, state: ViewState, modal: Extract<Modal, { kind: 'news' }>): void {
+  const inner = Math.min(68, cv.width - 6) - 6;
+  const body: Array<{ text: string; fg: number }> = modal.failed
+    ? [
+        { text: t('Le navigateur ne s’est pas ouvert. L’adresse :'), fg: C.amber },
+        ...wrapHard(newsUrl(modal.failed, modal.news.version), inner).map((text) => ({ text, fg: C.bright })),
+      ]
+    : modal.news.lines.flatMap((line) =>
+        wrap(line, inner - 2).map((text, index) => ({ text: `${index ? ' ' : '•'} ${text}`, fg: C.text })),
+      );
+  const box = modalBox(cv, 68, body.length + 7);
+  modalTitle(cv, box, t('nouveautés · {version}', { version: modal.news.version }));
+
+  // Les deux dernières rangées avant l'aide : un blanc, puis les boutons.
+  const room = Math.max(1, modalRows(box) - 2);
+  const shown = body.length > room ? [...body.slice(0, room - 1), { text: '…', fg: C.dim }] : body;
+  shown.forEach((line, index) => cv.put(box.x + 3, box.y + 2 + index, line.text, style(line.fg, C.bgModal)));
+
+  const y = box.y + box.h - 4;
+  let x = box.x + 3;
+  for (const [key, id, label] of [['s', 'site', t('Voir sur le site')], ['g', 'github', t('Voir sur GitHub')]] as const) {
+    const text = ` ${key}  ${label} `;
+    const hovered = state.hover?.key === `news:${id}`;
+    cv.zone({ action: 'button', key: `news:${id}` }, x, y, width(text), 1);
+    cv.put(x, y, text, style(hovered ? C.bright : C.accent, C.bgSel, true));
+    x += width(text) + 2;
   }
   modalKeys(cv, box, [['esc', t('fermer')]]);
 }

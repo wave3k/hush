@@ -10,6 +10,7 @@ import type { ItemFull, ItemSummary } from '../ops.ts';
 import type { TokenSummary } from '../tokens.ts';
 import { CLIPBOARD_CHOICES, nextAutoLock } from '../tui/state.ts';
 import type { VersionInfo } from '../vault.ts';
+import { latestNews, type News, type NewsLink } from '../news.ts';
 import { t } from '../i18n.ts';
 import { detailSheet } from './layout.ts';
 import { doctorForm, itemForm, passwordForm, tokenForm, type Form } from './forms.ts';
@@ -18,8 +19,25 @@ import { press, sheet, type RequestView } from './request.ts';
 export const PAGES = ['secrets', 'tokens', 'audit', 'devices', 'settings'] as const;
 export type Page = (typeof PAGES)[number];
 
-export const SETTINGS = ['autolock', 'clipboard', 'language', 'passwd', 'doctor'] as const;
+export const SETTINGS = [
+  'autolock',
+  'clipboard',
+  'requestPopup',
+  'approvalWindow',
+  'language',
+  'animations',
+  'mouse',
+  'whatsNew',
+  'news',
+  'passwd',
+  'doctor',
+] as const;
 export type Setting = (typeof SETTINGS)[number];
+
+/** Les réglages à deux positions : le nom est celui de la préférence. */
+export const TOGGLES = ['requestPopup', 'approvalWindow', 'animations', 'mouse', 'whatsNew'] as const;
+export type Toggle = (typeof TOGGLES)[number];
+export const isToggle = (id: Setting): id is Toggle => (TOGGLES as readonly string[]).includes(id);
 
 export interface Detail {
   summary: ItemSummary;
@@ -52,6 +70,8 @@ export type Modal =
   /** Une clé de secours neuve : affichée une seule fois, elle ne se ferme pas par mégarde. */
   | { kind: 'recovery'; words: string[]; openedAt: number }
   | { kind: 'history'; name: string; versions: VersionInfo[] | null; sel: number }
+  /** Nouveautés de la version. `failed` : le navigateur ne s'est pas ouvert, on montre l'adresse. */
+  | { kind: 'news'; news: News; failed: NewsLink | null }
   | { kind: 'help' };
 
 export interface State {
@@ -89,7 +109,9 @@ export interface State {
   /** Valeur copiée : le compte à rebours avant effacement du presse-papiers. */
   copied: { name: string; at: number; seconds: number } | null;
   expiresInSeconds: number | null;
-  settings: { autoLockMinutes: number; clipboardSeconds: number };
+  /** « v » : montrer les demandes même quand elles ne s'ouvrent pas d'elles-mêmes. */
+  reviewing: boolean;
+  settings: { autoLockMinutes: number; clipboardSeconds: number } & Record<Toggle, boolean>;
 }
 
 export const initialState = (context = 'local'): State => ({
@@ -123,7 +145,16 @@ export const initialState = (context = 'local'): State => ({
   toast: null,
   copied: null,
   expiresInSeconds: null,
-  settings: { autoLockMinutes: 15, clipboardSeconds: 30 },
+  reviewing: false,
+  settings: {
+    autoLockMinutes: 15,
+    clipboardSeconds: 30,
+    requestPopup: true,
+    approvalWindow: false,
+    animations: true,
+    mouse: true,
+    whatsNew: true,
+  },
 });
 
 /** Tout ce qui venait du coffre quitte la mémoire de l'écran. */
@@ -213,7 +244,8 @@ export type Command =
   | { kind: 'invite' }
   | { kind: 'submit' }
   | { kind: 'act'; act: Act }
-  | { kind: 'setting'; id: 'autolock' | 'clipboard' | 'language' }
+  | { kind: 'setting'; id: 'autolock' | 'clipboard' | 'language' | Toggle }
+  | { kind: 'news'; link: NewsLink }
   | { kind: 'decide'; decision: 'approve' | 'deny' };
 
 export interface Key {
@@ -303,6 +335,11 @@ function modalKey(state: State, modal: Modal, key: Key, size: { cols: number; ro
       );
     }
     return REDRAW;
+  }
+  if (modal.kind === 'news') {
+    if (key.name === 's') return { kind: 'news', link: 'site' };
+    if (key.name === 'g') return { kind: 'news', link: 'github' };
+    return key.name === 'escape' || isEnter(key.name) ? close() : NONE;
   }
   if (modal.kind === 'notice' && modal.copy !== null && key.name === 'y') return { kind: 'copy-text', text: modal.copy };
   // Une valeur affichée une seule fois ne se ferme que par échappement.
@@ -446,7 +483,14 @@ function pageKey(state: State, page: Exclude<Page, 'secrets'>, key: Key, size: {
     open(state, setting === 'passwd' ? passwordForm() : doctorForm(), now);
     return REDRAW;
   }
+  if (setting === 'news') {
+    const news = latestNews();
+    if (!isEnter(key.name) || !news) return NONE;
+    open(state, { kind: 'news', news, failed: null }, now);
+    return REDRAW;
+  }
   if (!side) return NONE;
+  if (isToggle(setting)) state.settings[setting] = !state.settings[setting];
   if (setting === 'autolock') state.settings.autoLockMinutes = nextAutoLock(state.settings.autoLockMinutes, side);
   if (setting === 'clipboard') state.settings.clipboardSeconds = cycle<number>(CLIPBOARD_CHOICES, state.settings.clipboardSeconds, side);
   return { kind: 'setting', id: setting };
@@ -520,6 +564,7 @@ export function handleKey(state: State, key: Key, size: { cols: number; rows: nu
   }
   if (key.name === 'v') {
     state.later.clear();
+    state.reviewing = true;
     return { kind: 'refresh' };
   }
   const switchTo = (page: Page): Command => {
