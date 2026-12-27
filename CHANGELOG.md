@@ -9,6 +9,12 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: unlocking is refused, with a message naming the file, when the file that
+  counts password attempts stays blocked. It used to count as no failed attempts,
+  which lifted the wait after too many wrong passwords (#73).
+
 ## [0.3.0] — 2026-12-27
 
 Approve a request from a window that opens by itself, let agents propose new

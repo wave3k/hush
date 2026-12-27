@@ -205,6 +205,9 @@ even compared. A success clears the file. Password attempts on one vault take
 turns, across processes, from the check to the recorded result, so attempts
 started together cannot all slip past the delay.
 
+On Windows, if another program keeps that file blocked, the attempt is refused: a
+counter that cannot be read does not mean no failed attempts.
+
 The state is a file rather than memory on purpose: the in-process counter was
 lost on every daemon restart, and a CLI run outside a session (`hush get` with
 `HUSH_PASSWORD`) started from a fresh process each time. The same limiter covers

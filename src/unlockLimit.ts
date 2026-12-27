@@ -53,14 +53,16 @@ export function unlockStatePath(home: string): string {
 }
 
 /**
- * Lecture tolérante : un fichier absent, illisible ou corrompu vaut « aucun
- * échec ». Un fichier abîmé ne doit pas verrouiller définitivement un coffre.
+ * Un fichier absent ou corrompu vaut « aucun échec » : un fichier abîmé ne doit
+ * pas verrouiller définitivement un coffre. Une lecture que le système refuse
+ * remonte à l'appelant, elle ne dit rien du nombre d'échecs.
  */
-export function readUnlockState(home: string): UnlockState {
+function loadUnlockState(home: string): UnlockState {
   const path = unlockStatePath(home);
   if (!existsSync(path)) return { ...EMPTY };
+  const text = whenFree(() => readFileSync(path, 'utf8'));
   try {
-    const raw = JSON.parse(whenFree(() => readFileSync(path, 'utf8'))) as Partial<UnlockState>;
+    const raw = JSON.parse(text) as Partial<UnlockState>;
     const failures = Number(raw.failures);
     const lockedUntil = Number(raw.lockedUntil);
     const lastFailureAt = Number(raw.lastFailureAt);
@@ -74,18 +76,48 @@ export function readUnlockState(home: string): UnlockState {
   }
 }
 
+/** Lecture tolérante, pour l'affichage : un fichier illisible vaut « aucun échec ». */
+export function readUnlockState(home: string): UnlockState {
+  try {
+    return loadUnlockState(home);
+  } catch {
+    return { ...EMPTY };
+  }
+}
+
+/**
+ * Lecture qui décide d'un essai. Sous Windows, un fichier encore refusé après
+ * les nouveaux essais est tenu par un autre programme : l'essai est refusé. Le
+ * compter comme « aucun échec » levait le verrouillage et effaçait le compteur.
+ */
+function readUnlockStateStrict(home: string): UnlockState {
+  try {
+    return loadUnlockState(home);
+  } catch (error) {
+    if (!isBusy(error)) return { ...EMPTY };
+    throw new AuthError(
+      t('compteur d’essais illisible, un autre programme bloque peut-être ce fichier — réessaie dans un instant : {path}', {
+        path: unlockStatePath(home),
+      }),
+    );
+  }
+}
+
+/** Les refus que Windows renvoie pour un fichier tenu par un autre programme. */
+const isBusy = (error: unknown): boolean =>
+  process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '');
+
 /**
  * Windows refuse un instant (EPERM, EACCES, EBUSY) le fichier qu'un antivirus ou
- * l'indexation vient d'ouvrir. Sans nouvel essai, le déverrouillage échouait, ou
- * le compteur illisible repartait de zéro. Un quart de seconde au plus.
+ * l'indexation vient d'ouvrir. Sans nouvel essai, le déverrouillage échouait
+ * aussitôt. Un quart de seconde au plus.
  */
 export function whenFree<T>(run: () => T): T {
   for (let left = 10; ; left -= 1) {
     try {
       return run();
     } catch (error) {
-      const busy = ['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '');
-      if (!busy || left === 0 || process.platform !== 'win32') throw error;
+      if (left === 0 || !isBusy(error)) throw error;
       Bun.sleepSync(25);
     }
   }
@@ -172,7 +204,7 @@ export async function takeUnlockTurn(home: string): Promise<() => void> {
  * le délai court, avec le nombre de secondes restantes.
  */
 export function assertUnlockAllowed(home: string, now = Date.now()): void {
-  const state = readUnlockState(home);
+  const state = readUnlockStateStrict(home);
   if (state.lockedUntil <= now) return;
   const seconds = Math.max(1, Math.ceil((state.lockedUntil - now) / 1000));
   throw new AuthError(
@@ -186,7 +218,7 @@ export function assertUnlockAllowed(home: string, now = Date.now()): void {
  * personne ne réessaie.
  */
 export function registerUnlockFailure(home: string, now = Date.now()): UnlockState {
-  const previous = readUnlockState(home);
+  const previous = readUnlockStateStrict(home);
   const failures = previous.failures + 1;
   const delay = delayFor(failures);
   const state: UnlockState = {
