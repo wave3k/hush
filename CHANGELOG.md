@@ -9,6 +9,12 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-27
+
+Approve a request from a window that opens by itself, let agents propose new
+secrets, and see what's new after an update. After upgrading, run `hush lock` so
+that the new session daemon takes over.
+
 ### Added
 
 - `hush window on`: `hush mcp` opens a terminal window when an agent asks for
