@@ -279,8 +279,9 @@ export async function unlockVault(
   path: string,
   password: string,
   actor: AuditActor = { kind: 'local' },
+  /** Dossier dont le limiteur compte l'essai : pas celui d'une copie temporaire. */
+  home = dirname(path),
 ): Promise<VaultContext> {
-  const home = dirname(path);
   const release = await takeUnlockTurn(home);
   let meta: VaultMeta;
   let opened: Awaited<ReturnType<typeof openWithPassword>>;
@@ -289,8 +290,10 @@ export async function unlockVault(
     meta = readMeta(db);
     const aad = masterAad(meta.wrapVersion, meta.kdf, meta.kdfSalt);
     opened = await openWithPassword(password, meta.kdfSalt, meta.kdf, meta.wrapMaster, aad);
-    if (opened) clearUnlockFailures(home);
-    else registerUnlockFailure(home);
+    // Une copie ouverte avec un ancien mot de passe n'efface pas les échecs
+    // comptés contre le coffre : seul le coffre lui-même le fait.
+    if (!opened) registerUnlockFailure(home);
+    else if (home === dirname(path)) clearUnlockFailures(home);
   } finally {
     release();
   }
@@ -350,19 +353,26 @@ export async function unlockWithRecovery(
   // Même limiteur que le mot de passe : une clé de secours de 24 mots se
   // devine encore moins, mais l'essai reste gratuit pour l'attaquant.
   const home = dirname(path);
-  assertUnlockAllowed(home);
-
-  const meta = readMeta(db);
-
-  let vmk: Uint8Array;
+  const release = await takeUnlockTurn(home);
+  let meta: VaultMeta;
+  let vmk: Uint8Array | null = null;
   try {
-    vmk = open(recoveryKek(entropy), meta.wrapRecovery, AAD.vmk);
-  } catch {
-    registerUnlockFailure(home);
+    assertUnlockAllowed(home);
+    meta = readMeta(db);
+    try {
+      vmk = open(recoveryKek(entropy), meta.wrapRecovery, AAD.vmk);
+    } catch {
+      /* mauvaise clé : comptée juste après */
+    }
+    if (vmk) clearUnlockFailures(home);
+    else registerUnlockFailure(home);
+  } finally {
+    release();
+  }
+  if (!vmk) {
     auditQuietly(db, { actor: { kind: 'local' }, action: 'recover', outcome: 'denied', detail: t('clé de secours invalide') });
     throw new AuthError(t('clé de secours invalide pour ce coffre'));
   }
-  clearUnlockFailures(home);
 
   const ctx = { db, meta, vmk, path };
   ensureAuditKey(ctx);
@@ -724,7 +734,7 @@ async function rekeyProvisionalVault(ctx: VaultContext, newPassword: string): Pr
     // Le journal de l'installation est relu avec l'ancienne clé puis réécrit.
     const history = readAudit(ctx, { limit: 0 });
     // Rien de ce que l'installateur a pu préparer ne survit.
-    for (const table of ['audit', 'tokens', 'token_keys', 'requests', 'proposals', 'pairing_codes', 'pending_rotations']) {
+    for (const table of ['audit', 'tokens', 'token_keys', 'requests', 'proposals', 'pairing_codes', 'pending_rotations', 'clients']) {
       ctx.db.query(`DELETE FROM ${table}`).run();
     }
     ctx.db.query("DELETE FROM meta WHERE key LIKE 'audit.%' OR key = ?").run(PROVISIONAL_KEY);

@@ -2,7 +2,7 @@
 /**
  * Durcissement : démon de session, MCP, journal d'audit, sauvegardes.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test, setSystemTime } from 'bun:test';
 import { mkdirSync, mkdtempSync, statSync, chmodSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -220,10 +220,16 @@ describe('divers', () => {
       { op: 'token.create', options: { name: 'bot', tags: ['ci'], types: [], items: [], ttlSeconds: 86400, uses: null } },
       LOCAL,
     )) as { id: string };
-    // Il ne lui reste qu'une heure.
-    ctx.db.query('UPDATE tokens SET expires_at = ? WHERE id = ?').run(Date.now() + 3600_000, created.id);
-    const next = rotateToken(ctx, created.id);
-    expect(getTokenFull(ctx, next.row.id)!.expiresAt).toBeLessThanOrEqual(Date.now() + 3600_000 + 1000);
+    const end = getTokenFull(ctx, created.id)!.expiresAt;
+    // Il ne lui reste qu'une heure. L'horloge avance : réécrire l'échéance dans
+    // le fichier rendrait le jeton invalide.
+    setSystemTime(new Date(end - 3600_000));
+    try {
+      const next = rotateToken(ctx, created.id);
+      expect(getTokenFull(ctx, next.row.id)!.expiresAt).toBeLessThanOrEqual(end);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test('le serveur MCP refuse un lot JSON-RPC au lieu de se taire', async () => {

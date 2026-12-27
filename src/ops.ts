@@ -71,7 +71,7 @@ import {
 } from './audit.ts';
 import { existsSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { verifyIntegrity } from './integrity.ts';
+import { checkIntegrity, verifyIntegrity } from './integrity.ts';
 
 export interface ItemSummary {
   id: string;
@@ -381,7 +381,12 @@ function runAdmin(ctx: VaultContext, op: AdminDataOp, actor?: AuditActor): unkno
         if (!names.has(id)) names.set(id, getTokenFull(ctx, id)?.name ?? null);
         return names.get(id) ?? null;
       };
-      return { ...report, entries: labelActors(ctx.db, report.entries, tokenName) };
+      const entries = labelActors(ctx.db, report.entries, tokenName);
+      // Journal et clé effacés ensemble, le déverrouillage en recrée une paire :
+      // la chaîne est alors « ok », seul le sceau du coffre le voit.
+      if (checkIntegrity(ctx) === 'ok') return { ...report, entries };
+      const problem = t('le coffre a été modifié hors de Hush : le journal a pu être effacé — lance « hush doctor »');
+      return { ...report, state: 'altéré', problems: [...report.problems, problem], entries };
     }
   }
 }

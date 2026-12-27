@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { t } from './i18n.ts';
 import { Database } from 'bun:sqlite';
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdtempSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { appendAudit, readAudit, type AuditActor, type AuditState } from './audit.ts';
@@ -73,9 +73,23 @@ function freeName(base: string): string {
 
 export const defaultBackupPath = (home: string): string => join(home, 'backups', `hush-${stamp()}.db`);
 
+/**
+ * `VACUUM INTO` créerait le fichier avec l'umask (souvent 0644) : on le crée
+ * d'abord vide en 0600, SQLite le remplit et son journal reprend ce mode.
+ */
+export function vacuumPrivate(db: Database, dest: string): void {
+  closeSync(openSync(dest, 'wx', 0o600));
+  try {
+    db.query('VACUUM INTO ?').run(dest);
+  } catch (error) {
+    rmSync(dest, { force: true });
+    throw error;
+  }
+}
+
 /** Instantané cohérent du coffre ouvert, hors transaction (SQLite l'exige). */
 function snapshot(db: Database, dest: string): void {
-  db.query('VACUUM INTO ?').run(dest);
+  vacuumPrivate(db, dest);
   try {
     chmodSync(dest, 0o600);
   } catch {
@@ -160,7 +174,7 @@ export function createBackup(ctx: VaultContext, dest: string, actor: AuditActor)
  * Vérifie une sauvegarde avec son mot de passe (celui en vigueur au moment de la
  * sauvegarde). Travaille sur une copie temporaire : le fichier n'est pas touché.
  */
-export async function verifyBackup(path: string, password: string): Promise<BackupCheck> {
+export async function verifyBackup(path: string, password: string, limiterHome?: string): Promise<BackupCheck> {
   const source = resolve(path);
   if (!existsSync(source)) throw new HushError(t('aucun fichier {source}', { source }));
 
@@ -171,7 +185,9 @@ export async function verifyBackup(path: string, password: string): Promise<Back
     const db = openDb(copy);
     try {
       if (!getMetaText(db, 'vault.id')) throw new HushError(t("{source} n'est pas un coffre Hush", { source }));
-      const ctx = await unlockVault(db, copy, password);
+      // Sans coffre ici, rien à protéger : on ne crée pas son dossier pour compter.
+      const counted = limiterHome !== undefined && existsSync(limiterHome) ? limiterHome : undefined;
+      const ctx = await unlockVault(db, copy, password, undefined, counted);
       try {
         return { ...summarize(ctx, copy), path: source, bytes: statSync(source).size };
       } finally {
@@ -254,7 +270,7 @@ export async function restoreBackup(vaultFile: string, backup: string, password:
     } catch {
       /* systèmes sans permissions POSIX */
     }
-    check = { ...(await verifyBackup(incoming, password)), path: source };
+    check = { ...(await verifyBackup(incoming, password, dirname(target))), path: source };
     if (!check.healthy) throw new HushError(t('la sauvegarde ne passe pas la vérification — restauration annulée'));
     activeTokens = await prepareIncoming(incoming, password, source);
 

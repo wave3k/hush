@@ -83,6 +83,16 @@ describe('plan de rétention', () => {
     expect(doc.entries.filter((entry) => entry.anchored)).toHaveLength(report.anchored);
   });
 
+  test('une entrée glissée avant le début de la chaîne est signalée', async () => {
+    const { ctx } = await setup();
+    seed(ctx, 0, 2);
+    // Chiffrée avec la clé publique, comme le ferait un agent, mais hors chaîne.
+    ctx.db.query('INSERT INTO audit (seq, ts, eph, payload, hash) SELECT -1, ts, eph, payload, hash FROM audit WHERE seq = 1').run();
+
+    const report = readAudit(ctx);
+    expect(report.problems.join(' ')).toContain('hors de la chaîne');
+  });
+
   test('sépare les entrées anciennes des récentes', async () => {
     const { ctx } = await setup();
     seed(ctx, 5, 2);

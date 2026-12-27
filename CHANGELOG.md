@@ -9,6 +9,25 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+### Security
+
+- `hush token rotate` refuses a token whose expiry or quota was changed outside Hush.
+  It used to turn it into a valid token.
+- A token created before 0.2.4 that has no use count in the vault file is no longer
+  taken for unlimited on upgrade: the count may have been erased. It keeps its secrets,
+  receives no new ones and cannot be rotated: create a new one. Vaults already upgraded
+  are not changed: look in `hush token list` for unlimited tokens you do not expect.
+- `hush backup verify`, `hush restore-backup` and the recovery key count their failed
+  attempts on the vault's unlock limiter.
+- `hush audit` no longer says `ok` when the vault's integrity seal is broken, for
+  instance after the log and its key were erased together, and it reports entries
+  slipped in before the start of the chain.
+- An unpaired device can no longer write arbitrary text, or megabytes of it, to the
+  audit log through the operation name or device identifier of a request.
+- Backup copies are created with mode 0600. Other accounts could read them while they
+  were being written, in a folder open to them.
+- Taking over a provisional vault also unpairs every device paired before it.
+
 ## [0.3.1] — 2026-12-27
 
 Two security fixes: `hush_exec` could return part of a secret when its output was cut,

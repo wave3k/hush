@@ -571,6 +571,11 @@ export function readAudit(ctx: AuditKeyCtx, filter: AuditFilter = {}): AuditRepo
   } else {
     // La chaîne repart du point de reprise : les entrées antérieures ont été
     // archivées, et leur dernier hash est le maillon auquel celle-ci se raccroche.
+    // Rien ne doit précéder l'origine : ces lignes ne sont couvertes par
+    // aucun maillon, mais seraient affichées comme les autres.
+    if (rows.length > 0 && rows[0]!.seq <= origin.seq) {
+      problems.push(t('des entrées hors de la chaîne ont été ajoutées (avant l\'entrée {seq})', { seq: origin.seq + 1 }));
+    }
     const links = verifyLinks(db, origin.seq, origin.hash, origin.seq);
     if (!links.ok) problems.push(links.problem!);
   }

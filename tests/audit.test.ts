@@ -151,6 +151,18 @@ describe("journal d'audit — écriture", () => {
 });
 
 describe("journal d'audit — intégrité", () => {
+  test("journal et clé d'audit effacés : « hush audit » ne dit pas ok", async () => {
+    const { home, ctx } = await setup();
+    addItem(ctx, { name: 'a', type: 'note', value: 'v', tags: [] });
+    sql(ctx, 'DELETE FROM audit');
+    sql(ctx, "DELETE FROM meta WHERE key LIKE 'audit.%'");
+    // Le déverrouillage recrée une paire de clés : le journal repart de zéro.
+    const reopened = await unlockVault(ctx.db, join(home, 'vault.db'), PASSWORD);
+    const report = (await executeAdminOp(reopened, { op: 'audit' }, LOCAL)) as { state: string; problems: string[] };
+    expect(report.state).toBe('altéré');
+    expect(report.problems.length).toBeGreaterThan(0);
+  });
+
   async function filled(): Promise<VaultContext> {
     const { ctx } = await setup();
     for (const name of ['a', 'b', 'c']) {
@@ -292,6 +304,35 @@ describe("journal d'audit — bout en bout", () => {
       'distant portable:unlock:denied',
       'distant inconnu:get:denied',
     ]);
+  });
+
+  test('RPC : une proposition refusée à un appareil inconnu garde son nom d’opération', async () => {
+    const { home, ctx } = await setup();
+    Bun.spawnSync(['bun', 'run', 'src/main.ts', '__rpc'], {
+      cwd: ROOT,
+      env: { ...process.env, HUSH_HOME: home },
+      stdin: Buffer.from(JSON.stringify({ op: 'proposal.create', client_id: 'inconnu' })),
+    });
+    expect(journal(ctx).slice(-1)[0]?.action).toBe('proposal.create');
+  });
+
+  test('RPC : un appareil inconnu n\'écrit au journal ni son opération ni son identifiant bruts', async () => {
+    const { home, ctx } = await setup();
+    const hostile = `\u001b]52;c;eA==\u0007${'x'.repeat(100_000)}`;
+    const proc = Bun.spawnSync(['bun', 'run', 'src/main.ts', '__rpc'], {
+      cwd: ROOT,
+      env: { ...process.env, HUSH_HOME: home },
+      stdin: Buffer.from(JSON.stringify({ op: hostile, client_id: hostile })),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect((JSON.parse(proc.stdout.toString().trim()) as Reply).ok).toBe(false);
+
+    const [entry] = journal(ctx).slice(-1);
+    expect(entry?.action).toBe('unknown');
+    expect(entry?.outcome).toBe('denied');
+    expect(JSON.stringify(entry)).not.toContain('xxxx');
+    expect(JSON.stringify(entry)).not.toContain('u001b');
   });
 });
 

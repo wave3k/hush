@@ -25,6 +25,7 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, lstatSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { vacuumPrivate } from './backup.ts';
 import { t } from './i18n.ts';
 import { getMetaText, readMeta } from './db.ts';
 import { HushError } from './errors.ts';
@@ -96,7 +97,7 @@ export function createColdBackup(vaultFile: string, dest: string): ColdBackupChe
   // y fonctionne quand même (vérifié), et donne une copie défragmentée.
   const db = new Database(source, { readonly: true });
   try {
-    db.query('VACUUM INTO ?').run(target);
+    vacuumPrivate(db, target);
   } finally {
     db.close();
   }

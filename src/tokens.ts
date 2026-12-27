@@ -135,8 +135,11 @@ export function withScope(ctx: VaultContext, row: TokenRow): TokenRow {
   };
 }
 
-/** Sans quota du tout : ni à la création (étiqueté) ni dans le fichier. */
-const unlimited = (row: TokenRow): boolean => row.usesLeft === null && (row.quota ?? null) === null;
+/**
+ * Sans quota du tout : ni à la création (étiqueté) ni dans le fichier. Un quota
+ * inconnu (jeton antérieur) ne vaut pas « illimité ».
+ */
+const unlimited = (row: TokenRow): boolean => row.usesLeft === null && row.quota === null;
 
 /** Le fichier annonce plus d'usages que ce qui a été accordé : modifié hors de Hush. */
 const quotaRaised = (row: TokenRow): boolean =>
@@ -163,7 +166,16 @@ function sealPlainScopes(ctx: VaultContext): void {
     setTokenScope(
       ctx.db,
       row.id,
-      sealScope(ctx, row.id, { name: row.name, tags: row.tags, types: row.types, items: row.items, sensitiveOk: true }),
+      sealScope(ctx, row.id, {
+        name: row.name,
+        tags: row.tags,
+        types: row.types,
+        items: row.items,
+        sensitiveOk: true,
+        // Un décompte présent est figé. Absent, il peut avoir été effacé : on ne
+        // scelle pas « illimité ».
+        uses: row.usesLeft ?? undefined,
+      }),
     );
   }
 }
@@ -841,7 +853,7 @@ const tagParts = (row: TokenRow): Array<string | number> => [
   row.expiresAt,
 ];
 
-function liveTag(ctx: AuthCtx, row: TokenRow): Uint8Array {
+export function liveTag(ctx: AuthCtx, row: TokenRow): Uint8Array {
   return mac(ctx, [...tagParts(row), scopeDigest(row)]);
 }
 
@@ -975,7 +987,10 @@ function backfillQuotas(ctx: VaultContext): boolean {
   for (const raw of listTokens(ctx.db)) {
     if (!raw.scopeEnc || !tokenTrusted(ctx, raw)) continue;
     const row = withScope(ctx, raw);
-    if (row.quota !== undefined) continue;
+    // Sans décompte dans le fichier, rien ne dit si ce jeton était illimité ou
+    // si son quota a été effacé avant la mise à niveau : on ne scelle pas
+    // « illimité ». Il garde ses clés, sans en recevoir de nouvelles.
+    if (row.quota !== undefined || row.usesLeft === null) continue;
     row.scopeEnc = sealScope(ctx, row.id, {
       name: row.name,
       tags: row.tags,
@@ -1023,6 +1038,17 @@ export function rotateToken(ctx: VaultContext, id: string): CreatedToken {
   const remaining = Math.floor((row.expiresAt - Date.now()) / 1000);
   if (remaining < 1) {
     throw new HushError(t("jeton trop proche de l'échéance : {name} — crée-en un nouveau avec « token create »", { name: row.name }));
+  }
+
+  // Après les refus « normaux » (épuisé, échu), pour garder leurs messages.
+  // Renouveler une ligne retouchée en ferait un jeton authentique.
+  if (tokenAuthState(ctx, getToken(ctx.db, id)!) !== 'live' || quotaRaised(row)) {
+    throw new HushError(t('jeton modifié hors de Hush : {name} — crée-en un nouveau avec « token create »', { name: row.name }));
+  }
+  // Quota inconnu (jeton d'avant la 0.2.4) : il a pu être effacé dans le fichier,
+  // et le renouveler donnerait un jeton illimité.
+  if (row.quota === undefined && row.usesLeft === null) {
+    throw new HushError(t('nombre d’usages inconnu pour ce jeton ancien : {name} — crée-en un nouveau avec « token create »', { name: row.name }));
   }
 
   return ctx.db.transaction(() => {
