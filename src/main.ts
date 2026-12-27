@@ -1098,7 +1098,7 @@ async function cmdWindow(flags: Record<string, FlagValue>, positional: string[])
 
   if (action === 'test') {
     const target = currentTarget(flags);
-    const failed = openApprovalWindow(dir, target.kind === 'ssh' ? target.entry.name : null);
+    const failed = await openApprovalWindow(dir, target.kind === 'ssh' ? target.entry.name : null);
     if (failed) throw new HushError(t('la fenêtre ne s’ouvre pas : {reason}', { reason: failed }));
     ui.out(`${ui.ok('✓')} ${t('fenêtre ouverte')}`);
     return;
@@ -1136,7 +1136,8 @@ const mcpWindow = (dir: string, context: string | null) => {
   };
   return {
     open: (): void => {
-      if (enabled() && windowBusy(dir) === null) openApprovalWindow(dir, context);
+      // Sans fenêtre, la demande se traite toujours dans la TUI ou avec « hush approve ».
+      if (enabled() && windowBusy(dir) === null) void openApprovalWindow(dir, context).catch(() => {});
     },
     state: (): string => {
       if (!enabled()) return 'off';

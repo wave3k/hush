@@ -78,6 +78,28 @@ An approval creates a token for the secret or the tag. It is not tied to the too
 or the command the agent announced, and `hush_exec` masks the value in the output
 on a best-effort basis only. Treat an approval as giving the agent the secret.
 
+### The approval window
+
+With `hush window on`, `hush mcp` opens a terminal window when an agent files a
+request, and that window asks for the master password. It is **off by default**:
+
+- Any process of your account can open a window that looks the same and keep what
+  you type. Hush cannot prevent it, and a window that appears by itself gets you
+  used to answering. An agent of the same account can also turn the setting on.
+  If you did not expect the window, or doubt it, close it and run `hush review`
+  yourself. Someone who can do this can also replace the program (see above): the
+  boundary is the dedicated account.
+- The window receives the data directory and the vault name, nothing the agent
+  wrote. The request is read from the vault after the password, and cleaned before
+  it is shown. The password is always asked: a session or a token in the agent's
+  environment is not passed on.
+- What you type in the first second is dropped, in case the window took the focus
+  while you were writing elsewhere. Nothing is approved without the password, then
+  an explicit answer. After five minutes without an answer it closes.
+- One window at a time. After a denial, a postponed request or a closed window,
+  none opens for five minutes; requests still wait in `hush pending`.
+- Nothing opens over SSH, nor without a graphical session.
+
 ### Out of Hush's reach
 
 - A compromised host with memory access while a session is open.

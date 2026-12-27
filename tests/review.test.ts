@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { claimWindow, findLauncher, QUIET_MS, releaseWindow, reviewCommand, windowBusy, windowEnv, windowStatePath } from '../src/approvalWindow.ts';
 import { loadConfig, savePreferences } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
@@ -234,15 +234,22 @@ describe('fenêtre : lancement', () => {
     const wrap = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform, which = only('foot', 'gnome-terminal')) => {
       const launcher = findLauncher(env, platform, which);
       if (!launcher.ok) throw new Error(launcher.reason);
-      return launcher.wrap(command);
+      return launcher.wrap(command, '/h');
     };
-    expect(wrap({ WAYLAND_DISPLAY: 'wayland-1' }, 'linux')).toEqual(['/usr/bin/foot', ...command]);
-    expect(wrap({ DISPLAY: ':0' }, 'linux', only('gnome-terminal'))).toEqual(['/usr/bin/gnome-terminal', '--', ...command]);
-    for (const platform of ['darwin', 'win32'] as const) expect(wrap({}, platform).slice(-3)).toEqual(command);
+    expect(wrap({ WAYLAND_DISPLAY: 'wayland-1' }, 'linux')).toEqual({ argv: ['/usr/bin/foot', ...command] });
+    expect(wrap({ DISPLAY: ':0' }, 'linux', only('gnome-terminal'))).toEqual({ argv: ['/usr/bin/gnome-terminal', '--', ...command] });
+    // macOS passe par un script : chaque argument y est cité.
+    const mac = findLauncher({}, 'darwin');
+    const script = mac.ok ? mac.wrap(['/opt/hush', "--home=/tmp/l'été $(c)"], '/h').script : undefined;
+    expect(script?.content).toBe("#!/bin/sh\nexec '/opt/hush' '--home=/tmp/l'\\''été $(c)'\n");
+    // Windows n'a qu'une ligne de commande : citée, et hors du texte du script.
+    const windows = wrap({}, 'win32');
+    expect(windows.env).toEqual({ HUSH_WINDOW_EXE: '/opt/hush', HUSH_WINDOW_ARGS: 'review "--home=/tmp/a \\"b\\" $(c)"' });
+    expect(windows.argv.join(' ')).not.toContain('/tmp/a');
   });
 
   test('la fenêtre ne reçoit que le dossier et le coffre, sans jeton ni session', () => {
-    expect(reviewCommand('/h', 'vps').slice(-4)).toEqual(['review', '--window', '--home=/h', '--context=vps']);
+    expect(reviewCommand('/h', 'vps').slice(-4)).toEqual(['review', '--window', `--home=${resolve('/h')}`, '--context=vps']);
     expect(reviewCommand('/h', null).at(-1)).toBe('--context=local');
     const env = windowEnv({ HUSH_TOKEN: 'a', HUSH_SESSION: 'b', HUSH_PASSWORD: 'c', COLDVAULT_TOKEN: 'd', PATH: '/bin' }, '/h');
     expect(env).toEqual({ PATH: '/bin', HUSH_HOME: '/h' });

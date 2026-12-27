@@ -1042,6 +1042,7 @@ export const EN: Record<string, string> = {
   "[a] accorder · [r] refuser · [Entrée] plus tard : ": "[a] approve · [d] deny · [Enter] later: ",
   "aucun terminal trouvé": "no terminal found",
   "déjà ouverte": "already open",
+  "PowerShell a échoué (code {code})": "PowerShell failed (code {code})",
   "fenêtre d’approbation : activée": "approval window: on",
   "fenêtre d’approbation : désactivée": "approval window: off",
   "fenêtre ouverte": "window opened",
