@@ -137,9 +137,11 @@ describe('périmètre des jetons chiffré', () => {
     expect(raw.scopeEnc).not.toBeNull();
     expect(raw.tags).toEqual([]);
 
-    // Le périmètre reste effectif : un nouvel item tagué dev entre dans le trousseau.
+    // Il garde ses accès, mais sans décompte rien ne prouve qu'il était
+    // illimité : les secrets neufs ne lui sont pas donnés.
+    expect((readWithToken(upgraded.db, created.token, { op: 'get', name: 'k' }) as ItemFull).value).toBe('v');
     await executeOp(upgraded, { op: 'add', options: { name: 'k2', type: 'api_token', value: 'v2', tags: ['dev'] } });
-    expect((readWithToken(upgraded.db, created.token, { op: 'get', name: 'k2' }) as ItemFull).value).toBe('v2');
+    expect(() => readWithToken(upgraded.db, created.token, { op: 'get', name: 'k2' })).toThrow();
     upgraded.db.close();
   });
 

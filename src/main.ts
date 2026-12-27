@@ -1220,7 +1220,7 @@ async function cmdBackup(flags: Record<string, FlagValue>, positional: string[])
     const file = positional[1];
     if (!file) throw new HushError(t('usage : hush backup verify <fichier>'));
     const password = await resolvePassword(false);
-    const check = await verifyBackup(file, password);
+    const check = await verifyBackup(file, password, home(flags));
     if (isJson(flags)) {
       ui.json(check);
     } else {
@@ -2566,13 +2566,22 @@ function rpcReply(reply: unknown): void {
   process.stdout.write(`${JSON.stringify(reply)}\n`);
 }
 
+/** Ce qu'un appareil appairé peut faire sans mot de passe maître. */
+const PAIRED_OPS = new Set(['request.create', 'request.poll', 'proposal.create', 'proposal.poll']);
+
+/** La forme d'un identifiant d'appareil (« hush connect » envoie un UUID). */
+const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
 async function ensurePaired(clientId: string | undefined, op: string): Promise<void> {
   const db = openDb(vaultPath(hushHome()));
   try {
     if (!clientId || !getClient(db, clientId)) {
+      // Appareil inconnu : ni son identifiant ni son opération n'entrent tels
+      // quels au journal (contrôles de terminal, mégaoctets à chaque appel).
+      const known = REMOTE_OPS.has(op) || PAIRED_OPS.has(op);
       auditQuietly(db, {
-        actor: { kind: 'remote', client: clientId ?? null },
-        action: op,
+        actor: { kind: 'remote', client: typeof clientId === 'string' && CLIENT_ID.test(clientId) ? clientId : null },
+        action: known ? op : 'unknown',
         outcome: 'denied',
         detail: clientId ? t('appareil non appairé ou révoqué') : t('aucun identifiant d’appareil'),
       });
@@ -2687,7 +2696,7 @@ async function handleRpc(request: RpcRequest): Promise<unknown> {
       // Tout ce qu'envoie un appareil pas encore appairé est validé à l'entrée.
       const clientId = typeof request.client_id === 'string' ? request.client_id : '';
       const label = typeof request.label === 'string' ? safeText(request.label).trim() : '';
-      if (!/^[A-Za-z0-9_-]{1,64}$/.test(clientId)) throw new AuthError(t('identifiant d’appareil invalide'));
+      if (!CLIENT_ID.test(clientId)) throw new AuthError(t('identifiant d’appareil invalide'));
       if (!label || label.length > 64 || label !== request.label.trim()) {
         throw new AuthError(t('nom d’appareil invalide (64 caractères visibles au plus)'));
       }
