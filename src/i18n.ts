@@ -546,6 +546,7 @@ export const EN: Record<string, string> = {
   "client non appairé ou révoqué — relance « hush connect »": "client not paired or revoked — run `hush connect` again",
   "client non appairé — lance « hush connect »": "client not paired — run `hush connect`",
   "clé d'audit absente": "audit key missing",
+  "message trop grand": "message too large",
   "clé de secours": "recovery key",
   "clé de secours invalide": "invalid recovery key",
   "clé de secours invalide pour ce coffre": "invalid recovery key for this vault",
