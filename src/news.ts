@@ -26,6 +26,13 @@ export interface News {
  */
 export const NOTES: Array<{ version: string; lines: Array<() => string> }> = [
   {
+    version: '0.3.1',
+    lines: [
+      () => t('Windows : un compteur d’essais bloqué par un autre programme ne lève plus l’attente après trop de mots de passe faux.'),
+      () => t('Depuis la 0.3.0 : une fenêtre pour répondre aux agents (à activer dans les réglages), et des secrets qu’ils peuvent proposer.'),
+    ],
+  },
+  {
     version: '0.3.0',
     lines: [
       () => t('Fenêtre d’approbation : quand un agent demande un accès, un terminal peut s’ouvrir pour y répondre. À activer dans les réglages.'),

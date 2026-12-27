@@ -9,6 +9,12 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-27
+
+A fix for Windows, where the wait after too many wrong passwords could be lifted.
+Nothing changes on Linux and macOS. After upgrading, run `hush lock` so that the new
+session daemon takes over.
+
 ### Fixed
 
 - Windows: unlocking is refused, with a message naming the file, when the file that

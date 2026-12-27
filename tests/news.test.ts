@@ -57,7 +57,7 @@ describe('nouveautés', () => {
   test('un saut de version montre la dernière entrée ; une version sans entrée ou plus ancienne, rien', () => {
     const home = tempHome();
     savePreferences(home, { lastVersion: '0.2.6' });
-    expect(pendingNews(home, '0.3.4')?.version).toBe('0.3.0');
+    expect(pendingNews(home, '0.3.4')?.version).toBe('0.3.1');
     markVersionSeen(home, '0.3.4');
     expect(pendingNews(home, '0.3.5')).toBeNull();
     expect(pendingNews(home, '0.2.6')).toBeNull();
