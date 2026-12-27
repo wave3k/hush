@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildAuditExport } from '../src/auditExport.ts';
 import { Database } from 'bun:sqlite';
 import {
   appendAudit,
@@ -75,7 +76,11 @@ describe('plan de rétention', () => {
     await executeAdminOp(ctx, { op: 'audit.prune', keepDays: 365, archive: dest }, LOCAL);
 
     const report = readAudit(ctx);
+    expect(report.anchored).toBeGreaterThan(0);
     expect(report.anchored + report.unanchored).toBe(report.total);
+    // L'export marque chaque entrée d'après son numéro.
+    const doc = buildAuditExport(report, { context: 'local', version: 'test', filters: {} });
+    expect(doc.entries.filter((entry) => entry.anchored)).toHaveLength(report.anchored);
   });
 
   test('sépare les entrées anciennes des récentes', async () => {

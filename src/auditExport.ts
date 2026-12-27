@@ -78,7 +78,7 @@ export function buildAuditExport(report: AuditReport, meta: AuditExportMeta): Au
     .map((entry) => ({
       ...entry,
       time: new Date(entry.ts).toISOString(),
-      anchored: entry.seq <= report.anchored,
+      anchored: entry.seq <= (report.anchor_seq ?? report.anchored),
     }));
 
   const summary: AuditExport['summary'] = {

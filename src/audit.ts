@@ -77,8 +77,10 @@ export type AuditState = 'ok' | 'altéré' | 'absent';
 export interface AuditReport {
   state: AuditState;
   total: number;
-  /** Dernière entrée couverte par l'ancre. */
+  /** Nombre d'entrées couvertes par l'ancre. */
   anchored: number;
+  /** Numéro de la dernière. Absent d'un serveur plus ancien, où `anchored` le donnait. */
+  anchor_seq?: number;
   /** Entrées écrites depuis, sans authentification. */
   unanchored: number;
   problems: string[];
@@ -599,6 +601,7 @@ export function readAudit(ctx: AuditKeyCtx, filter: AuditFilter = {}): AuditRepo
     state: problems.length ? 'altéré' : 'ok',
     total,
     anchored,
+    anchor_seq: anchor.seq,
     unanchored: total - anchored,
     problems,
     entries: applyFilter(entries, filter),
