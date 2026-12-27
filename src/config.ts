@@ -196,10 +196,21 @@ export function getContext(home: string, name: string): ContextEntry | null {
   return loadConfig(home).vaults[name] ?? null;
 }
 
+/**
+ * Nom d'un contexte qu'on enregistre : la règle de relecture de `config.toml`,
+ * sinon le fichier écrit ne se charge plus. `local` désigne toujours ce coffre.
+ */
+export function newContextName(raw: string): string {
+  const name = cleanName(raw, t('le nom du contexte'), 64);
+  if (name === 'local') throw new HushError(t('le nom « {name} » est déjà pris', { name }));
+  return name;
+}
+
 export function upsertContext(home: string, entry: ContextEntry, makeDefault = true): void {
   const config = loadConfig(home);
-  config.vaults[entry.name] = entry;
-  if (makeDefault) config.default = entry.name;
+  const name = newContextName(entry.name);
+  config.vaults[name] = { ...entry, name };
+  if (makeDefault) config.default = name;
   if (!config.vaults[config.default]) config.default = 'local';
   saveConfig(home, config);
 }
