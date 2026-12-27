@@ -26,6 +26,14 @@ export interface News {
  */
 export const NOTES: Array<{ version: string; lines: Array<() => string> }> = [
   {
+    version: '0.3.2',
+    lines: [
+      () => t('Correctifs de sécurité : jetons modifiés hors de Hush, journal, sauvegardes et essais de mot de passe. Le détail est dans le changelog.'),
+      () => t('Un jeton créé avant la 0.2.4 au nombre d’usages inconnu ne reçoit plus de nouveaux secrets : crée-en un nouveau.'),
+      () => t('Depuis la 0.3.0 : une fenêtre pour répondre aux agents (à activer dans les réglages), et des secrets qu’ils peuvent proposer.'),
+    ],
+  },
+  {
     version: '0.3.1',
     lines: [
       () => t('« hush_exec » ne peut plus rendre un morceau de secret quand la sortie de la commande est coupée.'),

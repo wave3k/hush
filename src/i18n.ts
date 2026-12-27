@@ -907,6 +907,8 @@ export const EN: Record<string, string> = {
   "compteur d’essais illisible, un autre programme bloque peut-être ce fichier — réessaie dans un instant : {path}": "the attempt counter cannot be read, another program may be holding this file — try again in a moment: {path}",
   "« hush_exec » ne peut plus rendre un morceau de secret quand la sortie de la commande est coupée.": "hush_exec can no longer return part of a secret when the output of the command is cut.",
   "Windows : un compteur d’essais bloqué par un autre programme ne lève plus l’attente après trop de mots de passe faux.": "Windows: an attempt counter blocked by another program no longer lifts the wait after too many wrong passwords.",
+  "Correctifs de sécurité : jetons modifiés hors de Hush, journal, sauvegardes et essais de mot de passe. Le détail est dans le changelog.": "Security fixes: tokens modified outside Hush, the audit log, backups and password attempts. Details are in the changelog.",
+  "Un jeton créé avant la 0.2.4 au nombre d’usages inconnu ne reçoit plus de nouveaux secrets : crée-en un nouveau.": "A token created before 0.2.4 with an unknown number of uses no longer receives new secrets: create a new one.",
   "Depuis la 0.3.0 : une fenêtre pour répondre aux agents (à activer dans les réglages), et des secrets qu’ils peuvent proposer.": "Since 0.3.0: a window to answer agents (turn it on in the settings), and secrets they can propose.",
   "trop de tentatives — réessaie dans {n} s": "too many attempts — try again in {n}s",
   "aucun échec en cours · dernier il y a {m} min": "no failure in progress · last one {m} min ago",
