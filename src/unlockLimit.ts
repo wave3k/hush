@@ -197,7 +197,8 @@ export async function takeUnlockTurn(home: string): Promise<() => void> {
         continue;
       }
     } catch {
-      continue; // libéré entre-temps
+      // Libéré entre-temps, ou illisible : on attend comme pour un verrou tenu,
+      // sans quoi un fichier illisible ferait tourner la boucle à vide.
     }
     if (Date.now() > deadline) throw new AuthError(t('trop de tentatives — réessaie dans {n} s', { n: STALE_MS / 1000 }));
     await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
