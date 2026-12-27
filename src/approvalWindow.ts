@@ -12,9 +12,9 @@
  * fois le mot de passe donné.
  */
 import { spawn } from 'node:child_process';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { brokerEnv, selfCommand } from './broker/spawn.ts';
 import { t } from './i18n.ts';
 import { alive } from './unlockLimit.ts';
@@ -109,21 +109,27 @@ const TERMINALS: Array<[string, string[]]> = [
   ['xterm', ['-e']],
 ];
 
-/** Les arguments arrivent par « argv » et sont cités par AppleScript, jamais collés dans le script. */
-const APPLESCRIPT = [
-  'on run argv',
-  'set line_ to "exec"',
-  'repeat with part in argv',
-  'set line_ to line_ & " " & quoted form of (part as text)',
-  'end repeat',
-  'tell application "Terminal"',
-  'activate',
-  'do script line_',
-  'end tell',
-  'end run',
-];
+/**
+ * macOS : Terminal ouvre un fichier « .command ». Lui parler par AppleScript
+ * demanderait une autorisation d'automatisation, et rien ne s'ouvrirait avant.
+ */
+const quoteShell = (arg: string): string => `'${arg.replaceAll("'", "'\\''")}'`;
 
-export type Launcher = { ok: true; wrap: (command: string[]) => string[] } | { ok: false; reason: string };
+/** Le programme et ses arguments viennent de l'environnement : PowerShell ne les interprète pas. */
+const POWERSHELL = 'Start-Process -FilePath $env:HUSH_WINDOW_EXE -ArgumentList $env:HUSH_WINDOW_ARGS';
+
+/** Un argument dans une ligne de commande Windows, selon les règles de CommandLineToArgvW. */
+const quoteWindows = (arg: string): string =>
+  arg && !/[\s"]/.test(arg) ? arg : `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+
+export interface Launch {
+  argv: string[];
+  env?: Record<string, string>;
+  /** Script à écrire avant de lancer. */
+  script?: { path: string; content: string };
+}
+
+export type Launcher = { ok: true; wrap: (command: string[], home: string) => Launch } | { ok: false; reason: string };
 
 /** Comment ouvrir un terminal ici, ou pourquoi c'est impossible. */
 export function findLauncher(
@@ -134,23 +140,38 @@ export function findLauncher(
   if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return { ok: false, reason: t('session SSH') };
 
   if (platform === 'darwin') {
-    return { ok: true, wrap: (command) => ['/usr/bin/osascript', ...APPLESCRIPT.flatMap((line) => ['-e', line]), ...command] };
+    return {
+      ok: true,
+      wrap: (command, home) => {
+        const path = resolve(home, 'approval-window.command');
+        return {
+          argv: ['/usr/bin/open', '-a', 'Terminal', path],
+          script: { path, content: `#!/bin/sh\nexec ${command.map(quoteShell).join(' ')}\n` },
+        };
+      },
+    };
   }
   if (platform === 'win32') {
-    const conhost = join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'conhost.exe');
-    return { ok: true, wrap: (command) => [conhost, ...command] };
+    const powershell = join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    return {
+      ok: true,
+      wrap: ([exe, ...args]) => ({
+        argv: [powershell, '-NoProfile', '-NonInteractive', '-Command', POWERSHELL],
+        env: { HUSH_WINDOW_EXE: exe!, HUSH_WINDOW_ARGS: args.map(quoteWindows).join(' ') },
+      }),
+    };
   }
   if (!env.WAYLAND_DISPLAY && !env.DISPLAY) return { ok: false, reason: t('pas de session graphique (ni WAYLAND_DISPLAY ni DISPLAY)') };
   for (const [name, before] of TERMINALS) {
     const path = which(name);
-    if (path) return { ok: true, wrap: (command) => [path, ...before, ...command] };
+    if (path) return { ok: true, wrap: (command) => ({ argv: [path, ...before, ...command] }) };
   }
   return { ok: false, reason: t('aucun terminal trouvé') };
 }
 
 /** « hush review » pour ce coffre. `context` : nom d'un coffre distant, ou null. */
 export function reviewCommand(home: string, context: string | null): string[] {
-  const { cmd, args } = selfCommand(['review', '--window', `--home=${home}`, `--context=${context ?? 'local'}`]);
+  const { cmd, args } = selfCommand(['review', '--window', `--home=${resolve(home)}`, `--context=${context ?? 'local'}`]);
   return [cmd, ...args];
 }
 
@@ -166,19 +187,41 @@ export function windowEnv(base: NodeJS.ProcessEnv, home: string): NodeJS.Process
 
 let launchedAt = 0;
 
-/** Ouvre la fenêtre. Renvoie la raison si elle ne s'ouvre pas. */
-export function openApprovalWindow(home: string, context: string | null): string | null {
+/**
+ * Ouvre la fenêtre. Renvoie la raison si elle ne s'ouvre pas. Sous Windows, la fin
+ * de ce processus emporterait PowerShell avant qu'il ait lancé le terminal : on
+ * attend donc sa réponse.
+ */
+export async function openApprovalWindow(home: string, context: string | null): Promise<string | null> {
   const launcher = findLauncher();
   if (!launcher.ok) return launcher.reason;
   const now = Date.now();
   if (windowBusy(home, now) === 'open' || Math.abs(now - launchedAt) < LAUNCH_MS) return t('déjà ouverte');
   launchedAt = now;
 
-  const [cmd, ...args] = launcher.wrap(reviewCommand(home, context));
-  const child = spawn(cmd!, args, { detached: true, stdio: 'ignore', cwd: homedir(), env: windowEnv(process.env, home) });
-  child.on('error', () => {
-    /* la demande reste à traiter dans la TUI ou avec « hush approve » */
+  const { argv, env, script } = launcher.wrap(reviewCommand(home, context), home);
+  if (script) {
+    // Recréé à chaque fois : un fichier existant garderait ses droits.
+    rmSync(script.path, { force: true });
+    writeFileSync(script.path, script.content, { flag: 'wx', mode: 0o700 });
+  }
+  const child = spawn(argv[0]!, argv.slice(1), {
+    // PowerShell détaché n'a pas de console, et n'ouvre rien.
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+    stdio: 'ignore',
+    cwd: homedir(),
+    env: { ...windowEnv(process.env, home), ...env },
   });
-  child.unref();
-  return null;
+  return new Promise((done) => {
+    child.on('error', (error) => done(error.message));
+    if (process.platform === 'win32') {
+      child.on('exit', (code) => done(code === 0 ? null : t('PowerShell a échoué (code {code})', { code: code ?? '?' })));
+    } else {
+      child.on('spawn', () => {
+        child.unref();
+        done(null);
+      });
+    }
+  });
 }

@@ -442,6 +442,8 @@ printf '%s\n' \
   | hush mcp &
 hush pending                      # the request, its reason
 hush approve <id>                 # or --ttl 1h --uses unlimited ; hush deny <id>
+hush review                       # or answer them one by one
+hush window test                  # the window `hush window on` opens for each request
 hush audit --limit 4              # request · approve · get by "mcp… token"
 hush token list                   # the granted access is a token, revocable
 ```

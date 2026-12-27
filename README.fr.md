@@ -209,6 +209,13 @@ La demande d'accès montre la commande que l'agent a annoncée ; lis-la, mais el
 n'est pas imposée, puisque l'accès accordé est un jeton sur le secret et non sur
 cette commande. N'accorde que ce que tu accepterais de laisser lire à l'agent.
 
+Les demandes peuvent aussi venir à toi : après `hush window on`, `hush mcp` ouvre une
+fenêtre de terminal à chaque nouvelle demande, sous Linux, macOS et Windows. Elle
+demande le mot de passe maître, montre la demande, et tu accordes, refuses ou remets
+à plus tard. Elle est désactivée par défaut, car un autre programme de ton compte peut
+dessiner une fenêtre semblable ; [le modèle de menace](THREAT-MODEL.md#the-approval-window)
+dit ce que ça implique. `hush review` pose les mêmes questions dans le terminal où tu es.
+
 Avec un coffre sur un serveur comme coffre par défaut (`hush use vps`), `hush mcp`
 tourne quand même sur ton PC et lit ce coffre par SSH. Les demandes d'accès de
 l'agent arrivent sur le serveur, tu les approuves depuis ton PC (`hush approve`, ou

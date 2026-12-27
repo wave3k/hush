@@ -547,6 +547,8 @@ distant. Sans TTY, `hush` bascule en mode machine.
 | `audit retention` / `export` / `prune` | Rétention du journal : montrer le plan, écrire une archive déchiffrée, puis purger ce que l'archive couvre |
 | `backup` / `backup verify` / `restore-backup` | Sauvegarde vérifiée, relecture, restauration |
 | `pending` / `requests` / `approve` / `deny` | Demandes d'accès des agents : en attente, toutes, accorder (`--ttl`, `--uses`), refuser |
+| `review` | Répondre aux demandes une par une : accorder (durée, usages), refuser, plus tard |
+| `window` | Fenêtre d'approbation : `on`, `off`, `test` ; désactivée par défaut |
 | `doctor` | Diagnostic : intégrité, lisibilité, journal, droits des fichiers ; `--reseal`, `--fix-permissions` |
 | `mcp` | Démarrer le serveur MCP (stdio) |
 | `disconnect` | Oublier un contexte |
@@ -626,6 +628,12 @@ agent ◀──────────── valeur ─────────
 `hush approve` affiche la demande et demande confirmation (`--yes` en script).
 L'accord est lié à ce qui a été lu : si la demande ou la clé du demandeur change
 entre-temps dans le fichier, il est refusé.
+
+`hush review` traite les demandes en attente une par une. Avec `hush window on`,
+`hush mcp` l'ouvre dans un nouveau terminal à chaque demande déposée, jamais pendant
+l'attente de la réponse. Le réglage est `approval_window` dans `config.toml`, relu à
+chaque demande ; `hush_status` l'indique. La fenêtre traite le coffre que lit le
+serveur, local ou distant, sur la machine où tourne `hush mcp`.
 
 - Une **approbation est un jeton d'agent** ordinaire, limité à ce qui est
   demandé (un secret, ou un tag) : périmètre, quota, expiration, destruction des

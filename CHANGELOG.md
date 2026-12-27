@@ -9,6 +9,14 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+### Added
+
+- `hush window on`: `hush mcp` opens a terminal window when an agent asks for
+  access, for a local or a remote vault. It asks for the master password, shows the
+  request, and lets you approve, deny or postpone it. Off by default, see
+  THREAT-MODEL.md (#59).
+- `hush review` answers the pending requests one by one (#59).
+
 ## [0.2.6] — 2026-12-26
 
 Hush now follows the chosen language everywhere, warns about a short master

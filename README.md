@@ -201,6 +201,13 @@ through. The approval request shows the command the agent announced; read it, bu
 it is not enforced, since the access granted is a token for the secret, not for
 that command. Grant only what you would let the agent read.
 
+Requests can also come to you: after `hush window on`, `hush mcp` opens a terminal
+window for each new request, on Linux, macOS and Windows. It asks for the master
+password, shows the request, and you approve, deny or leave it for later. It is off
+by default, because another program of your account can draw a similar window; [the
+threat model](THREAT-MODEL.md#the-approval-window) says what that means. `hush review`
+asks the same questions in the terminal you are in.
+
 With a vault on a server as your default (`hush use vps`), `hush mcp` still runs
 on your PC and reads that vault over SSH. The agent's access requests land on the
 server, you approve them from your PC (`hush approve`, or the terminal interface),

@@ -538,6 +538,8 @@ remote. Without a TTY, `hush` switches to machine mode.
 | `audit retention` / `export` / `prune` | Log retention: show the plan, write a decrypted archive, then purge what the archive covers |
 | `backup` / `backup verify` / `restore-backup` | Verified backup, re-read, restore |
 | `pending` / `requests` / `approve` / `deny` | Agent access requests: pending, all, grant (`--ttl`, `--uses`), refuse |
+| `review` | Answer pending requests one by one: approve (duration, uses), deny, later |
+| `window` | Approval window: `on`, `off`, `test`; off by default |
 | `doctor` | Diagnostics: integrity, readability, log, file permissions; `--reseal`, `--fix-permissions` |
 | `mcp` | Start the MCP server (stdio) |
 | `disconnect` | Forget a context |
@@ -619,6 +621,12 @@ agent ◀──────────── value ─────────�
 `hush approve` shows the request and asks before granting (`--yes` in a script).
 The approval is bound to what was read: if the request or the requester's key
 changes in the file in between, it is refused.
+
+`hush review` goes through the pending requests one by one. With `hush window on`,
+`hush mcp` opens it in a new terminal each time it files a request, never while it
+waits for the answer. The setting is `approval_window` in `config.toml`, read again
+at each request; `hush_status` reports it. The window handles the vault the server
+reads, local or remote, on the machine where `hush mcp` runs.
 
 - An **approval is an ordinary agent token**, limited to what was requested (one
   secret, or one tag): scope, quota, expiry, key destruction and revocation
