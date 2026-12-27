@@ -15,6 +15,7 @@ import { DEFAULT_PREFERENCES,
   upsertContext,
   type ContextEntry,
 } from '../src/config.ts';
+import { TuiClient } from '../src/tui/client.ts';
 import { removeDir } from './support/rm.ts';
 import { expectMode } from './support/platform.ts';
 
@@ -176,4 +177,10 @@ describe('nom d\'un contexte enregistré', () => {
     expect(loadConfig(home).default).toBe('vps');
     expect(Object.keys(loadConfig(home).vaults)).toEqual(['vps']);
   });
+});
+
+test('la TUI refuse un nom réservé avant d’envoyer le code d’appairage', async () => {
+  // Envoyé d'abord, l'appel SSH échouerait avec un autre message.
+  const pairing = new TuiClient(tempHome()).pair('local', 'local', 'code', 'empreinte');
+  await expect(pairing).rejects.toThrow(/déjà pris/);
 });

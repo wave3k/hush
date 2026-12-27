@@ -22,6 +22,7 @@ import {
   renameContext,
   savePreferences,
   setDefault,
+  newContextName,
   upsertContext,
   type Config,
   type ContextEntry,
@@ -521,7 +522,9 @@ export class TuiClient {
     return reply.data as FingerprintPayload;
   }
 
-  async pair(host: string, name: string, code: string, fp: string): Promise<void> {
+  async pair(host: string, rawName: string, code: string, fp: string): Promise<void> {
+    // Avant l'envoi : un nom refusé ne doit pas consommer le code.
+    const name = newContextName(rawName);
     const clientId = crypto.randomUUID();
     const label = hostname();
 
