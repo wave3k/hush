@@ -7,7 +7,7 @@
  * et un succès remet tout à zéro.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, existsSync, statSync } from 'node:fs';
+import { mkdtempSync, existsSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../src/db.ts';
@@ -132,8 +132,8 @@ describe('état persisté', () => {
   test('un fichier corrompu ne verrouille pas le coffre', () => {
     const home = tempHome();
     const path = unlockStatePath(home);
-    Bun.write(path, '{ ceci n’est pas du JSON');
-    // Écriture synchrone pour que la lecture suive sans course.
+    // Écriture synchrone : lancée en fond, elle échouait après la suppression du dossier.
+    writeFileSync(path, '{ ceci n’est pas du JSON');
     expect(readUnlockState(home).failures).toBe(0);
     expect(() => assertUnlockAllowed(home)).not.toThrow();
   });
