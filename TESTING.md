@@ -3,7 +3,7 @@
 This guide follows the order in which things were built. Each step can be tested
 on its own.
 
-> **Status: v0.3.0, and not audited.** Use throwaway values, not your
+> **Status: v0.3.1, and not audited.** Use throwaway values, not your
 > real secrets.
 
 ---
