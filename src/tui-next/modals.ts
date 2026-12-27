@@ -6,6 +6,7 @@ import { safeLines, safeText } from '../text.ts';
 import { width, wrap } from '../tui/canvas.ts';
 import { ALL, type Field, type Form } from './forms.ts';
 import { newsUrl } from '../news.ts';
+import { proposalLines } from '../proposals.ts';
 import { takeWidth, windowStart, wrapHard, type Zone } from './layout.ts';
 import type { Modal, State } from './model.ts';
 import { DURATION, mix, progress, spinner } from './motion.ts';
@@ -103,6 +104,25 @@ export function drawModal(p: Painter, state: State, now: number, zones: Zone[] =
       p.put(at.x + 3 + (i % 3) * 16, at.y + 3 + Math.floor(i / 3), `${String(i + 1).padStart(2)}. ${word}`, 'bright', { bg: 'panel' });
     });
     hint(p, at, [['n', t('j’ai noté les 24 mots')]]);
+    return;
+  }
+
+  if (modal.kind === 'proposal') {
+    const inner = Math.min(68, p.cols - 6);
+    const lines = proposalLines(modal.proposal, modal.value, inner);
+    const at = frame(p, state, now, inner + 4, lines.length + 6, `${t('secret proposé')} · ${modal.proposal.id}`, 'amber');
+    if (!at.ready) return;
+    const room = Math.max(1, at.h - 5);
+    const shown = lines.length > room ? lines.slice(0, room - 1) : lines;
+    shown.forEach((line, i) => {
+      p.put(at.x + 2, at.y + 2 + i, line.label, 'dim', { bg: 'panel' });
+      p.put(at.x + 2 + line.indent, at.y + 2 + i, line.text, line.tone, { bg: 'panel', max: at.w - 4 - line.indent });
+    });
+    if (shown.length < lines.length) {
+      p.put(at.x + 2, at.y + 2 + shown.length, t('… {n} de plus, dans « hush review »', { n: lines.length - shown.length }), 'amber', { bg: 'panel', max: at.w - 4 });
+    }
+    if (modal.error) p.put(at.x + 2, at.y + at.h - 3, modal.error, 'red', { bg: 'panel', max: at.w - 4 });
+    hint(p, at, [['o', t('ajouter')], ['x', t('refuser')], ['g', modal.value === null ? t('voir') : t('masquer')], ['esc', t('plus tard')]]);
     return;
   }
 

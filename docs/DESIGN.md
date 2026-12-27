@@ -448,6 +448,8 @@ In the vault (`vault.db`):
 - `requests`: access requests, with content encrypted to the audit key and the
   granted token encrypted to the requester's ephemeral key (schema 7); a granted
   access is a token (`tokens`)
+- `proposals`: secrets proposed by agents, encrypted to the audit key; the value is
+  erased once answered or expired
 - `clients`: paired devices (public key, name, fingerprint)
 - `pairing_codes`: pending pairing codes
 - `tokens`: agent tokens (name, hash, scope, types, expiry, quota)
@@ -590,6 +592,7 @@ Exposed tools:
 | `hush_list` | Secrets accessible **right now**: names, types, tags, never values |
 | `hush_get_secret` | Value of a secret; without access, creates a request and waits for the decision |
 | `hush_request_access` | Asks for a secret (`item`) or a tag (`tag`), with a justification |
+| `hush_add_secret` | Proposes a new secret: a value, or a command whose output becomes the value and is not returned |
 | `hush_list_grants` | The agent's requests since it started, granted accesses and remaining uses |
 
 Names use `_` and not `.`: some tool APIs reject dots.
@@ -659,6 +662,11 @@ reads, local or remote, on the machine where `hush mcp` runs.
   or receives "pending" and calls back later.
 - The TUI only shows requests live for the machine's own vault (through the
   session daemon); for a remote vault: `hush pending --context vps`.
+- **Proposed secrets** (`hush_add_secret`) follow the same path: encrypted to the audit
+  key, answered in the TUI, `hush review`, `hush approve` or `hush deny`, and bound to
+  what was read. Accepting asks for the master password like an approval. They live in
+  their own table, so a version that does not know them cannot take them for access
+  requests. They wait 24 hours, 10 at most.
 - No `hush_get_totp` yet: it will come with TOTP codes.
 
 ### 8.5 Session

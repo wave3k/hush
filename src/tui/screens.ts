@@ -5,6 +5,7 @@ import { safeLines } from '../text.ts';
 import { doctorLines } from '../doctor.ts';
 import { describeClaim } from '../requests.ts';
 import { newsUrl } from '../news.ts';
+import { proposalLines } from '../proposals.ts';
 import type { AuditOutcome } from '../audit.ts';
 import { formatDate, relativeTime } from '../output.ts';
 import {
@@ -2517,6 +2518,9 @@ function drawModal(cv: Canvas, state: ViewState, modal: Modal): void {
     case 'recovery-key':
       drawRecoveryKey(cv, modal);
       break;
+    case 'proposal':
+      drawProposal(cv, modal);
+      break;
     case 'request':
       drawRequest(cv, modal);
       break;
@@ -3167,6 +3171,32 @@ export function requestWarningFits(
   const text = requestWarning(request);
   if (text === null) return true;
   return width(text) <= Math.min(66, cols - 6) - 6;
+}
+
+function drawProposal(cv: Canvas, modal: Extract<Modal, { kind: 'proposal' }>): void {
+  const inner = Math.min(66, cv.width - 6) - 6;
+  const body = proposalLines(modal.proposal, modal.value, inner);
+  const box = modalBox(cv, 66, body.length + 6);
+  modalTitle(cv, box, `${t('secret proposé')} · ${modal.proposal.id}`, C.amber);
+  const tones = { text: C.text, bright: C.bright, dim: C.dim, amber: C.amber };
+  // La dernière rangée est à l'erreur ; ce qui ne tient pas est annoncé.
+  const room = Math.max(1, modalRows(box) - (modal.error ? 1 : 0));
+  const shown = body.length > room ? body.slice(0, room - 1) : body;
+  shown.forEach((line, index) => {
+    const y = box.y + 2 + index;
+    cv.put(box.x + 3, y, line.label, style(C.dim, C.bgModal));
+    cv.put(box.x + 3 + line.indent, y, line.text, style(tones[line.tone], C.bgModal, line.tone === 'bright'));
+  });
+  if (shown.length < body.length) {
+    cv.put(box.x + 3, box.y + 2 + shown.length, truncate(t('… {n} de plus, dans « hush review »', { n: body.length - shown.length }), inner), style(C.amber, C.bgModal));
+  }
+  if (modal.error) cv.put(box.x + 3, box.y + box.h - 3, truncate(modal.error, inner), style(C.red, C.bgModal));
+  modalKeys(cv, box, [
+    ['o', t('ajouter')],
+    ['x', t('refuser')],
+    ['g', modal.value === null ? t('voir') : t('masquer')],
+    ['esc', t('plus tard')],
+  ]);
 }
 
 function drawRequest(cv: Canvas, modal: Extract<Modal, { kind: 'request' }>): void {

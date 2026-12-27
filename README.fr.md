@@ -216,6 +216,12 @@ demande le mot de passe maître, montre la demande, et tu accordes, refuses ou r
 dessiner une fenêtre semblable ; [le modèle de menace](THREAT-MODEL.md#the-approval-window)
 dit ce que ça implique. `hush review` pose les mêmes questions dans le terminal où tu es.
 
+Les agents peuvent aussi proposer de nouveaux secrets, avec `hush_add_secret` : une clé
+qu'ils viennent de créer, ou la sortie d'une commande comme `openssl rand -hex 32`, qui
+va alors au coffre sans passer par l'agent. Rien n'entre dans le coffre avant que tu
+l'acceptes, aux mêmes endroits qu'une demande d'accès, et une proposition ne remplace
+jamais un secret existant.
+
 Avec un coffre sur un serveur comme coffre par défaut (`hush use vps`), `hush mcp`
 tourne quand même sur ton PC et lit ce coffre par SSH. Les demandes d'accès de
 l'agent arrivent sur le serveur, tu les approuves depuis ton PC (`hush approve`, ou

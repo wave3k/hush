@@ -8,6 +8,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } 
 import * as path from 'node:path';
 import { resolve as resolvePath } from 'node:path';
 import { countPending, createRequest, describeTarget, pollRequest, pollRequestSealed, REQUEST_TTL_MS, type AccessRequest, type RequestKind, type RequestTool } from './requests.ts';
+import { checkProposal, createProposal, pollProposal, type Proposal, type ProposalInput } from './proposals.ts';
 import { lendChoices, parseSelection } from './lend.ts';
 import { checkEnvName, defaultEnvName, execWithSecret } from './exec.ts';
 import { checkGithubToken } from './githubCheck.ts';
@@ -81,7 +82,7 @@ import {
 import { presentPassword, rpcContext, rpcTo } from './remote.ts';
 import { markVersionSeen } from './news.ts';
 import { claimWindow, findLauncher, openApprovalWindow, releaseWindow, windowBusy } from './approvalWindow.ts';
-import { requestLines, review, sensitiveLine, type ReviewIo, type ReviewVault } from './review.ts';
+import { decideProposal, fetchProposals, requestLines, review, sensitiveLine, type ReviewIo, type ReviewVault } from './review.ts';
 import { checkArguments } from './cliOptions.ts';
 import { buildAuditExport, parseWhen, writeAuditExport } from './auditExport.ts';
 import { DEFAULT_TOKEN_TTL, describeScope, describeToken, parseTtl, readWithToken, type TokenInfo, SENSITIVE_TYPES, tokenCovers } from './tokens.ts';
@@ -917,16 +918,17 @@ async function cmdPending(flags: Record<string, FlagValue>, all: boolean): Promi
     target.kind === 'ssh'
       ? await rpcContext<AccessRequest[]>(target.entry, op)
       : await withAdmin<AccessRequest[]>(flags, op);
+  const proposals = await fetchProposals((asked) => adminCall(flags, asked), { pendingOnly: !all });
 
   if (isJson(flags)) {
-    ui.jsonLines(requests);
+    ui.jsonLines([...requests, ...proposals]);
     return;
   }
-  if (requests.length === 0) {
+  if (requests.length + proposals.length === 0) {
     ui.out(ui.dim(all ? t('aucune demande') : t('aucune demande en attente')));
     return;
   }
-  ui.table(
+  if (requests.length > 0) ui.table(
     requests.map((request) => [
       request.id,
       request.requester,
@@ -942,6 +944,19 @@ async function cmdPending(flags: Record<string, FlagValue>, all: boolean): Promi
       ui.out(ui.warn(t('  {id} : inclut des secrets sensibles — {v}', { id: request.id, v: safeText(request.sensitive.join(', ')) })));
     }
   }
+  if (proposals.length > 0) {
+    if (requests.length > 0) ui.out();
+    ui.table(
+      proposals.map((entry) => [
+        entry.id,
+        entry.requester,
+        `+ ${entry.name}`,
+        entry.status === 'pending' ? t('déposée {created_at}', { created_at: ui.relativeTime(entry.created_at) }) : requestStatus(entry.status),
+        entry.reason || '—',
+      ]),
+      ['ID', t('DEMANDEUR'), t('SECRET PROPOSÉ'), t('ÉTAT'), t('RAISON')],
+    );
+  }
   if (!all) {
     ui.out();
     ui.out(ui.dim('  hush approve <id> [--ttl 10m] [--uses 1|unlimited]   ·   hush deny <id>'));
@@ -951,6 +966,27 @@ async function cmdPending(flags: Record<string, FlagValue>, all: boolean): Promi
 async function adminCall<T>(flags: Record<string, FlagValue>, op: AdminDataOp): Promise<T> {
   const target = currentTarget(flags);
   return target.kind === 'ssh' ? rpcContext<T>(target.entry, op) : withAdmin<T>(flags, op);
+}
+
+/** La proposition en attente que désigne ce début d'identifiant, ou null. */
+async function findProposal(flags: Record<string, FlagValue>, id: string): Promise<Proposal | null> {
+  const pending = await fetchProposals((op) => adminCall(flags, op), { pendingOnly: true });
+  const matching = pending.filter((entry) => entry.id.startsWith(id.trim().toLowerCase()));
+  return matching.length === 1 ? matching[0]! : null;
+}
+
+/** « hush approve » sur un secret proposé : il entre dans le coffre. */
+async function approveProposal(flags: Record<string, FlagValue>, proposal: Proposal): Promise<void> {
+  if (flags.yes !== true && !process.stdin.isTTY) throw new HushError(t('confirmation requise : relance avec --yes'));
+  if (flags.yes !== true && !isJson(flags)) {
+    const io: ReviewIo = { say: ui.out, ask: promptLine, askHidden: promptHidden };
+    await decideProposal({ call: (op) => adminCall(flags, op) }, io, proposal);
+    return;
+  }
+  if (flags.yes !== true) throw new HushError(t('confirmation requise : relance avec --yes'));
+  const accepted = await adminCall<Proposal>(flags, { op: 'proposal.accept', id: proposal.id, digest: proposal.digest });
+  if (isJson(flags)) ui.json(accepted);
+  else ui.out(`${ui.ok('✓')} ${t('« {name} » ajouté au coffre', { name: safeText(accepted.name) })}`);
 }
 
 /** Accorde une demande : un jeton limité, chiffré pour le seul demandeur. */
@@ -971,6 +1007,10 @@ async function cmdApprove(flags: Record<string, FlagValue>, positional: string[]
   const pending = await adminCall<AccessRequest[]>(flags, { op: 'requests', pendingOnly: true });
   const matching = pending.filter((entry) => entry.id.startsWith(id.trim().toLowerCase()));
   const shown = matching.length === 1 ? matching[0]! : null;
+  if (matching.length === 0) {
+    const proposal = await findProposal(flags, id);
+    if (proposal) return approveProposal(flags, proposal);
+  }
 
   const op: AdminDataOp = {
     op: 'approve',
@@ -1021,6 +1061,13 @@ async function cmdApprove(flags: Record<string, FlagValue>, positional: string[]
 async function cmdDeny(flags: Record<string, FlagValue>, positional: string[]): Promise<void> {
   const id = positional[0];
   if (!id) throw new HushError(t('usage : hush deny <id>'));
+  const proposal = await findProposal(flags, id);
+  if (proposal) {
+    const rejected = await adminCall<Proposal>(flags, { op: 'proposal.reject', id: proposal.id });
+    if (isJson(flags)) ui.json(rejected);
+    else ui.out(`${ui.ok('✓')} ${t('Demande {id} refusée', { id: rejected.id })} ${ui.dim(safeText(`(${rejected.requester} · + ${rejected.name})`))}`);
+    return;
+  }
   const request = await adminCall<AccessRequest>(flags, { op: 'deny', id });
   if (isJson(flags)) {
     ui.json(request);
@@ -2543,6 +2590,7 @@ const REMOTE_OPS = new Set([
   'invite', 'clients', 'unpair',
   'token.create', 'token.list', 'token.revoke', 'token.rotate', 'token.purge', 'audit',
   'requests', 'approve', 'deny',
+  'proposals', 'proposal.reveal', 'proposal.accept', 'proposal.reject',
 ]);
 
 /** Au-delà, un appareil appairé ne dépose plus de demande avant que l'humain en traite. */
@@ -2587,6 +2635,39 @@ function handleRequestRpc(asked: Record<string, unknown>, dbPath: string): unkno
       expires_at: state.expires_at,
       grant_enc: state.grant_enc ? Buffer.from(state.grant_enc).toString('base64') : null,
     };
+  } finally {
+    db.close();
+  }
+}
+
+/** Même règle pour une proposition de secret : déposer, puis savoir si elle est acceptée. */
+function handleProposalRpc(asked: Record<string, unknown>, dbPath: string): unknown {
+  const db = openDb(dbPath);
+  try {
+    const pubkey = typeof asked.pubkey === 'string' ? Buffer.from(asked.pubkey, 'base64') : Buffer.alloc(0);
+    if (asked.op === 'proposal.poll') {
+      return { status: pollProposal(db, typeof asked.id === 'string' ? asked.id : '', pubkey) };
+    }
+    const raw = (asked.proposal ?? {}) as Record<string, unknown>;
+    const str = (key: string): string => (typeof raw[key] === 'string' ? raw[key] : '');
+    const list = (key: string): string[] => (Array.isArray(raw[key]) ? raw[key].map(String) : []);
+    const input: ProposalInput = {
+      name: str('name'),
+      type: str('type'),
+      tags: list('tags'),
+      username: str('username'),
+      url: str('url'),
+      notes: str('notes'),
+      reason: str('reason'),
+      requester: str('requester'),
+      ...(raw.command ? { command: list('command') } : {}),
+    };
+    if (asked.dry === true) {
+      checkProposal(db, input);
+      return { ok: true };
+    }
+    if (pubkey.length !== 32) throw new AuthError(t('clé de demandeur invalide'));
+    return { id: createProposal(db, input, typeof asked.value === 'string' ? asked.value : '', pubkey) };
   } finally {
     db.close();
   }
@@ -2668,6 +2749,9 @@ async function handleRpc(request: RpcRequest): Promise<unknown> {
 
   if ((request.op as string) === 'request.create' || (request.op as string) === 'request.poll') {
     return handleRequestRpc(request as unknown as Record<string, unknown>, dbPath);
+  }
+  if ((request.op as string) === 'proposal.create' || (request.op as string) === 'proposal.poll') {
+    return handleProposalRpc(request as unknown as Record<string, unknown>, dbPath);
   }
 
   // Jeton d'agent : pas besoin de VMK, seulement son périmètre.

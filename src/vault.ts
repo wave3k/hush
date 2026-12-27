@@ -724,7 +724,7 @@ async function rekeyProvisionalVault(ctx: VaultContext, newPassword: string): Pr
     // Le journal de l'installation est relu avec l'ancienne clé puis réécrit.
     const history = readAudit(ctx, { limit: 0 });
     // Rien de ce que l'installateur a pu préparer ne survit.
-    for (const table of ['audit', 'tokens', 'token_keys', 'requests', 'pairing_codes', 'pending_rotations']) {
+    for (const table of ['audit', 'tokens', 'token_keys', 'requests', 'proposals', 'pairing_codes', 'pending_rotations']) {
       ctx.db.query(`DELETE FROM ${table}`).run();
     }
     ctx.db.query("DELETE FROM meta WHERE key LIKE 'audit.%' OR key = ?").run(PROVISIONAL_KEY);

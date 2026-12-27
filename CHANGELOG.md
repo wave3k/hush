@@ -16,6 +16,9 @@ identifiers, so existing vaults keep opening.
   request, and lets you approve, deny or postpone it. Off by default, see
   THREAT-MODEL.md (#59).
 - `hush review` answers the pending requests one by one (#59).
+- `hush_add_secret`: agents can propose a new secret, as a value or as a command whose
+  output goes to the vault without being returned to them. It enters the vault only
+  once you accept it, and never replaces an existing secret (#59).
 - Terminal interfaces: the first opening after an update shows what's new in a few
   lines, with a button to the full changelog on the site and one to GitHub.
 - Terminal interfaces: new on/off settings for the approval window, requests opening

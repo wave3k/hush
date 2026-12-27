@@ -29,6 +29,7 @@ export const NOTES: Array<{ version: string; lines: Array<() => string> }> = [
     version: '0.3.0',
     lines: [
       () => t('Fenêtre d’approbation : quand un agent demande un accès, un terminal peut s’ouvrir pour y répondre. À activer dans les réglages.'),
+      () => t('Un agent peut proposer un nouveau secret : il n’entre dans le coffre que si tu l’acceptes.'),
       () => t('« hush review » passe les demandes en attente une par une.'),
       () => t('Les réglages permettent d’activer ou de couper plus de choses : souris, ouverture des demandes, presse-papiers, nouveautés.'),
     ],

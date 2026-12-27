@@ -27,7 +27,7 @@ const LONG_TIMEOUT_MS = 10 * 60_000;
 
 /** Ce que le démon peut avoir fait même si sa réponse n'est pas arrivée. */
 const WRITE_OPS = new Set([
-  'add', 'edit', 'rm', 'restore', 'purge', 'rollback', 'approve', 'deny', 'backup', 'audit.export', 'audit.prune',
+  'add', 'edit', 'rm', 'restore', 'purge', 'rollback', 'approve', 'deny', 'proposal.accept', 'proposal.reject', 'backup', 'audit.export', 'audit.prune',
   'invite', 'pair', 'unpair', 'token.create', 'token.revoke', 'token.rotate', 'token.purge',
 ]);
 

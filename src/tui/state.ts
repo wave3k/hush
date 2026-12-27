@@ -4,6 +4,7 @@ import type { ClientInfo, StatusPayload } from '../broker/protocol.ts';
 import type { DoctorReport } from '../doctor.ts';
 import type { AuditReport } from '../audit.ts';
 import type { AccessRequest } from '../requests.ts';
+import type { Proposal } from '../proposals.ts';
 import type { ItemFull, ItemSummary } from '../ops.ts';
 import type { TokenSummary } from '../tokens.ts';
 import type { ItemType, VersionInfo } from '../vault.ts';
@@ -170,6 +171,8 @@ export type Modal =
     }
   | { kind: 'recovery-key'; password: string; error?: string }
   | { kind: 'doctor'; password: string; report: DoctorReport | null; error?: string }
+  /** Secret proposé par un agent. `value` : sa valeur, une fois demandée. */
+  | { kind: 'proposal'; proposal: Proposal; value: string | null; openedAt: number; error?: string }
   /** Demande d'accès d'un agent, ouverte d'elle-même quand elle arrive. */
   | {
       kind: 'request';
@@ -440,6 +443,9 @@ export function closeModal(state: ViewState): void {
       break;
     case 'confirm':
       if (modal.action.kind === 'reseal') modal.action.password = '';
+      break;
+    case 'proposal':
+      modal.value = null;
       break;
     case 'history':
     case 'notice':

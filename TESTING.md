@@ -445,6 +445,8 @@ printf '%s\n' \
 hush pending                      # the request, its reason
 hush approve <id>                 # or --ttl 1h --uses unlimited ; hush deny <id>
 hush review                       # or answer them one by one
+# hush_add_secret with {"name":"trial","command":["openssl","rand","-hex","16"],"reason":"trial"}
+# proposes a secret: same commands, and it enters the vault only once accepted
 hush window test                  # the window `hush window on` opens for each request
 hush audit --limit 4              # request · approve · get by "mcp… token"
 hush token list                   # the granted access is a token, revocable

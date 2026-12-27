@@ -216,6 +216,19 @@ export function createSchema(db: Database): void {
       token_id   TEXT,
       grant_enc  BLOB
     );
+    -- Secrets proposés par un agent (proposals.ts), scellés vers la clé publique
+    -- d'audit. Table facultative : pas de nouveau numéro de schéma, les anciens
+    -- binaires l'ignorent. « value » est effacée dès que la proposition est close.
+    CREATE TABLE IF NOT EXISTS proposals (
+      id         TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      status     TEXT NOT NULL,
+      pubkey     BLOB NOT NULL,
+      body       BLOB NOT NULL,
+      value      BLOB,
+      decided_at INTEGER
+    );
     CREATE INDEX IF NOT EXISTS items_updated ON items(updated_at DESC);
   `);
 }
