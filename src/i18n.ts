@@ -899,6 +899,7 @@ export const EN: Record<string, string> = {
   "corbeille vide": "trash is empty",
   "nouvelle clé de secours": "new recovery key",
   "{n} mots — affichés une seule fois.": "{n} words — shown only once.",
+  "compteur d’essais illisible, un autre programme bloque peut-être ce fichier — réessaie dans un instant : {path}": "the attempt counter cannot be read, another program may be holding this file — try again in a moment: {path}",
   "trop de tentatives — réessaie dans {n} s": "too many attempts — try again in {n}s",
   "aucun échec en cours · dernier il y a {m} min": "no failure in progress · last one {m} min ago",
   "aucun échec enregistré": "no failure recorded",

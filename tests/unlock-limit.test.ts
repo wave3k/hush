@@ -183,6 +183,32 @@ describe('fichier occupé', () => {
   });
 });
 
+describe.skipIf(process.platform !== 'win32')('fichier refusé par Windows', () => {
+  const icacls = (path: string, ...args: string[]): void => {
+    expect(Bun.spawnSync(['icacls', path, ...args]).exitCode).toBe(0);
+  };
+
+  test('l’essai est refusé et le compteur gardé, même avec le bon mot de passe', async () => {
+    const home = tempHome();
+    const path = join(home, 'vault.db');
+    const db = openDb(path, { create: true });
+    await initVault(db, path, PASSWORD);
+    for (let i = 0; i < 10; i += 1) registerUnlockFailure(home);
+
+    icacls(unlockStatePath(home), '/deny', '*S-1-1-0:(R)');
+    try {
+      await expect(unlockVault(db, path, PASSWORD)).rejects.toThrow(/compteur d’essais illisible/);
+      expect(() => registerUnlockFailure(home)).toThrow(/compteur d’essais illisible/);
+      expect(describeUnlockLimiter(home)).toMatch(/aucun échec/);
+    } finally {
+      icacls(unlockStatePath(home), '/reset');
+      db.close();
+    }
+    expect(readUnlockState(home).failures).toBe(10);
+    expect(() => assertUnlockAllowed(home)).toThrow(/trop de tentatives/);
+  });
+});
+
 describe('unlockVault', () => {
   async function vault() {
     const home = tempHome();
