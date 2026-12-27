@@ -16,6 +16,12 @@ identifiers, so existing vaults keep opening.
   request, and lets you approve, deny or postpone it. Off by default, see
   THREAT-MODEL.md (#59).
 - `hush review` answers the pending requests one by one (#59).
+- Terminal interfaces: the first opening after an update shows what's new in a few
+  lines, with a button to the full changelog on the site and one to GitHub.
+- Terminal interfaces: new on/off settings for the approval window, requests opening
+  by themselves, the mouse and the what's-new panel, plus the animations in the
+  experimental one. The classic one can also set the clipboard clearing.
+- Classic TUI: the number of pending requests stays visible at the top.
 
 ## [0.2.6] — 2026-12-26
 

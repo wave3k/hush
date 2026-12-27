@@ -79,6 +79,7 @@ import {
   type ContextEntry,
 } from './config.ts';
 import { presentPassword, rpcContext, rpcTo } from './remote.ts';
+import { markVersionSeen } from './news.ts';
 import { claimWindow, findLauncher, openApprovalWindow, releaseWindow, windowBusy } from './approvalWindow.ts';
 import { requestLines, review, sensitiveLine, type ReviewIo, type ReviewVault } from './review.ts';
 import { checkArguments } from './cliOptions.ts';
@@ -411,6 +412,8 @@ async function cmdInit(flags: Record<string, FlagValue>): Promise<void> {
   const db = openDb(path, { create: true });
   try {
     const result = await initVault(db, path, password, { provisional });
+    // Premier coffre : rien n'est « nouveau » pour qui vient d'arriver.
+    markVersionSeen(dir);
 
     // Ne pas détourner l'utilisateur d'un coffre distant qu'il utilise déjà.
     const config = loadConfig(dir);

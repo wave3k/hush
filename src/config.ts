@@ -24,6 +24,16 @@ export interface Preferences {
   lang: string;
   /** Ouvrir une fenêtre quand un agent local demande un accès (« hush window on »). */
   approvalWindow: boolean;
+  /** Ouvrir une demande d'accès dès qu'elle arrive, dans les TUI. Sinon, « v ». */
+  requestPopup: boolean;
+  /** Clics et molette dans les TUI. Sans eux, le terminal sélectionne du texte. */
+  mouse: boolean;
+  /** Animations de la nouvelle TUI. `HUSH_MOTION` l'emporte. */
+  animations: boolean;
+  /** Montrer les nouveautés après une mise à jour. */
+  whatsNew: boolean;
+  /** Dernière version ouverte sur ce poste. Vide : jamais notée. */
+  lastVersion: string;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -31,6 +41,11 @@ export const DEFAULT_PREFERENCES: Preferences = {
   clipboardClearSeconds: 30,
   lang: '',
   approvalWindow: false,
+  requestPopup: true,
+  mouse: true,
+  animations: true,
+  whatsNew: true,
+  lastVersion: '',
 };
 
 export interface Config {
@@ -89,6 +104,11 @@ export function loadConfig(home: string): Config {
     ),
     lang: typeof rawPrefs.lang === 'string' ? rawPrefs.lang : '',
     approvalWindow: rawPrefs.approval_window === true,
+    requestPopup: rawPrefs.request_popup !== false,
+    mouse: rawPrefs.mouse !== false,
+    animations: rawPrefs.animations !== false,
+    whatsNew: rawPrefs.whats_new !== false,
+    lastVersion: typeof rawPrefs.last_version === 'string' ? rawPrefs.last_version : '',
   };
 
   return {
@@ -125,6 +145,11 @@ export function savePreferences(home: string, changes: Partial<Preferences>): vo
     ),
     lang: typeof preferences.lang === 'string' ? preferences.lang : '',
     approvalWindow: preferences.approvalWindow === true,
+    requestPopup: preferences.requestPopup !== false,
+    mouse: preferences.mouse !== false,
+    animations: preferences.animations !== false,
+    whatsNew: preferences.whatsNew !== false,
+    lastVersion: preferences.lastVersion,
   };
   saveConfig(home, config);
 }
@@ -151,6 +176,11 @@ export function saveConfig(home: string, config: Config): void {
       // Stored only when set, so an untouched config stays clean.
       ...(config.preferences.lang ? { lang: config.preferences.lang } : {}),
       ...(config.preferences.approvalWindow ? { approval_window: true } : {}),
+      ...(config.preferences.requestPopup ? {} : { request_popup: false }),
+      ...(config.preferences.mouse ? {} : { mouse: false }),
+      ...(config.preferences.animations ? {} : { animations: false }),
+      ...(config.preferences.whatsNew ? {} : { whats_new: false }),
+      ...(config.preferences.lastVersion ? { last_version: config.preferences.lastVersion } : {}),
     },
   });
   const path = configPath(home);

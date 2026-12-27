@@ -472,6 +472,14 @@ Côté client (`~/.hush/config.toml`) :
 [preferences]
 auto_lock_seconds = 900        # 0 = jamais ; 1 jour au plus
 clipboard_clear_seconds = 30   # 0 = jamais ; 1 heure au plus
+# Les lignes suivantes ne sont écrites que si elles diffèrent du défaut.
+lang = "en"                    # français si absente
+approval_window = true         # un terminal s'ouvre sur la demande d'un agent (non)
+request_popup = false          # les demandes attendent `v` dans la TUI (oui)
+mouse = false                  # clics et molette dans la TUI (oui)
+animations = false             # nouvelle TUI seulement (oui)
+whats_new = false              # le panneau montré après une mise à jour (oui)
+last_version = "0.2.6"         # dernière version ouverte ici
 ```
 
   Une valeur hors bornes retombe sur le défaut. Les variables
@@ -507,11 +515,16 @@ mais navigables :
 - **journal d'audit** (`a`) : état de la chaîne, qui a fait quoi, détail de
   chaque entrée, filtre des refus (`d`) ;
 - **réglages** (`s`) : auto-lock (appliqué tout de suite et persisté),
-  changement de mot de passe, nouvelle clé de
-  secours, mot de passe oublié (`f` depuis l'écran verrouillé), diagnostic et
+  effacement du presse-papiers, langue, interrupteurs (ouverture des demandes,
+  fenêtre d'approbation, souris, nouveautés), changement de mot de passe, nouvelle
+  clé de secours, mot de passe oublié (`f` depuis l'écran verrouillé), diagnostic et
   rescellement. Les actions sur la clé maîtresse se font sur la machine du coffre.
 
-- **demandes d'accès des agents** : elles s'ouvrent d'elles-mêmes, avec l'agent,
+- **nouveautés** : la première ouverture après une mise à jour montre quelques lignes
+  sur la version, une seule fois. `s` ouvre le changelog complet sur le site, `g` la
+  release GitHub ; par SSH ou sans navigateur, l'adresse s'affiche à la place. Les
+  phrases sont dans le programme (`src/news.ts`) : rien n'est téléchargé ;
+- **demandes d'accès des agents** : elles s'ouvrent d'elles-mêmes (sauf réglage), avec l'agent,
   le secret visé et sa raison ; `o` accorde (durée et usages réglables avec
   `← →`), `x` refuse, `esc` repousse, `v` rouvre. Jamais Entrée, et aucune
   touche n'est prise pendant 1,5 s après l'ouverture : une frappe en cours

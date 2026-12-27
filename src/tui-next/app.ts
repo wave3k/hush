@@ -13,7 +13,9 @@ import { createCliRenderer, FrameBufferRenderable } from '@opentui/core';
 import { ClipboardGuard, clipboardClearSeconds } from '../clipboard.ts';
 import { envVar } from '../env.ts';
 import { HushError } from '../errors.ts';
+import { findLauncher } from '../approvalWindow.ts';
 import { loadConfig, savePreferences } from '../config.ts';
+import { markVersionSeen, openNews, pendingNews } from '../news.ts';
 import { doctorLines } from '../doctor.ts';
 import { getLocale, localeForced, setLocale, t } from '../i18n.ts';
 import { formatDate } from '../output.ts';
@@ -21,7 +23,8 @@ import { safeText } from '../text.ts';
 import { TuiClient } from '../tui/client.ts';
 import { GRANT_TTL_CHOICES, GRANT_USES_CHOICES, onlyDeleted, sameRequestView } from '../tui/state.ts';
 import { itemForm, itemOptions, newPassword, passwordForm, read, tokenOptions, type Form } from './forms.ts';
-import { clampSelection, forget, goTo, handleKey, initialState, open, paste, PAGES, visible, type Act, type Command, type Modal, type Page, type State } from './model.ts';
+import { clampSelection, forget, goTo, handleKey, initialState, isToggle, open, paste, PAGES, TOGGLES, visible, type Act, type Command, type Modal, type Page, type State, type Toggle } from './model.ts';
+import { setMotion } from './motion.ts';
 import { Painter } from './painter.ts';
 import { nextRequest, openRequest, sheet, type RequestView } from './request.ts';
 import { animating, paint, type Zone } from './screens.ts';
@@ -44,6 +47,9 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
 
   const state: State = initialState(client.contextName);
   state.settings.clipboardSeconds = clipDelay;
+  const saved = client.config.preferences;
+  for (const id of TOGGLES) state.settings[id] = saved[id];
+  setMotion(saved.animations);
   let closed = false;
   let zones: Zone[] = [];
   let frameTimer: ReturnType<typeof setTimeout> | null = null;
@@ -54,6 +60,7 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
     exitOnCtrlC: true,
     consoleMode: 'disabled',
     maxFps: 60,
+    useMouse: saved.mouse,
     onDestroy: () => {
       closed = true;
       clearInterval(ticker);
@@ -145,6 +152,13 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
       open(state, passwordForm(true));
       say(t('coffre provisoire : choisis ton mot de passe'));
     }
+    // Une fois par version, si rien d'autre n'attend une réponse.
+    if (!state.modal && !state.locked) {
+      const news = pendingNews(client.home);
+      if (news) open(state, { kind: 'news', news, failed: null });
+      markVersionSeen(client.home);
+      client.config = loadConfig(client.home);
+    }
     // Lus d'avance : ces pages s'ouvrent alors sans attente. Pas le journal, dont la lecture est consignée.
     void Promise.all([load('tokens'), load('devices')]).catch(() => undefined);
   };
@@ -178,9 +192,11 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
       }
       // Pas pendant une saisie ni par-dessus une fenêtre : une lettre tapée ne doit pas
       // décider, et un jeton affiché une seule fois ne doit pas être recouvert.
-      const busy = state.searching || state.modal !== null;
+      const held = !state.settings.requestPopup && !state.reviewing;
+      const busy = state.searching || state.modal !== null || held;
       const next = busy ? undefined : nextRequest(pending, state.later);
       state.waiting = busy ? pending.filter((request) => !state.later.has(request.id)).length : 0;
+      if (!busy && !next) state.reviewing = false;
       if (next) state.request = { view: openRequest(next), decision: null, decidedAt: null };
     } catch (error) {
       say(message(error), 'red');
@@ -345,7 +361,7 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
     }
   };
 
-  const applySetting = async (id: 'autolock' | 'clipboard' | 'language'): Promise<void> => {
+  const applySetting = async (id: 'autolock' | 'clipboard' | 'language' | Toggle): Promise<void> => {
     if (id === 'autolock') {
       const minutes = state.settings.autoLockMinutes;
       await client.setAutoLock(minutes * 60);
@@ -353,13 +369,31 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
       process.env.HUSH_AUTO_LOCK = String(minutes * 60);
       return say(minutes ? t('auto-lock réglé sur {n} min', { n: minutes }) : t('auto-lock désactivé'), 'green');
     }
-    const preferences = loadConfig(client.home).preferences;
-    if (id === 'clipboard') {
-      savePreferences(client.home, { ...preferences, clipboardClearSeconds: state.settings.clipboardSeconds });
+    if (isToggle(id)) {
+      const on = state.settings[id];
+      savePreferences(client.home, { [id]: on });
+      if (id === 'animations') {
+        setMotion(on);
+        if (envVar('MOTION')) say(t('HUSH_MOTION l’emporte sur ce réglage'));
+      } else if (id === 'mouse') {
+        renderer.useMouse = on;
+        if (!on) say(t('souris coupée : le terminal peut sélectionner du texte'));
+      } else if (id === 'requestPopup' && !on) {
+        say(t('les demandes attendent : « v » pour les ouvrir'));
+      } else if (id === 'approvalWindow' && on) {
+        const launcher = findLauncher();
+        say(
+          launcher.ok
+            ? t('au moindre doute, ferme cette fenêtre et lance « hush review »')
+            : t('elle ne peut pas s’ouvrir ici : {reason}', { reason: launcher.reason }),
+        );
+      }
+    } else if (id === 'clipboard') {
+      savePreferences(client.home, { clipboardClearSeconds: state.settings.clipboardSeconds });
       clipboard.setDelay(state.settings.clipboardSeconds);
     } else {
       const next = getLocale() === 'fr' ? 'en' : 'fr';
-      savePreferences(client.home, { ...preferences, lang: next });
+      savePreferences(client.home, { lang: next });
       setLocale(next);
       if (localeForced()) {
         say(t('langue réglée : {lang} — au prochain lancement, HUSH_LANG l’emporte', { lang: next === 'fr' ? 'Français' : 'English' }));
@@ -440,6 +474,13 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
         return;
       case 'act':
         return perform(command.act);
+      case 'news': {
+        const modal = state.modal;
+        if (modal?.kind !== 'news') return;
+        if (await openNews(client.home, command.link, modal.news.version)) say(t('changelog ouvert dans le navigateur'), 'green');
+        else modal.failed = command.link;
+        return;
+      }
       case 'setting':
         return applySetting(command.id);
       case 'open': {
@@ -515,6 +556,7 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
       goTo(state, page, Date.now());
       return dispatch({ kind: 'load', page });
     }
+    if (zone.kind === 'site' || zone.kind === 'github') return dispatch({ kind: 'news', link: zone.kind });
     if (zone.kind === 'folder') Object.assign(state, { folder: zone.index, sel: 0, pageAt: Date.now() });
     else if (zone.kind === 'row') {
       if (state.page !== 'secrets') state.rows[state.page] = zone.index;

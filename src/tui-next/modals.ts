@@ -5,7 +5,8 @@ import { formatDate } from '../output.ts';
 import { safeLines, safeText } from '../text.ts';
 import { width, wrap } from '../tui/canvas.ts';
 import { ALL, type Field, type Form } from './forms.ts';
-import { takeWidth, windowStart, wrapHard } from './layout.ts';
+import { newsUrl } from '../news.ts';
+import { takeWidth, windowStart, wrapHard, type Zone } from './layout.ts';
 import type { Modal, State } from './model.ts';
 import { DURATION, mix, progress, spinner } from './motion.ts';
 import type { Color, Painter } from './painter.ts';
@@ -78,7 +79,8 @@ function drawForm(p: Painter, state: State, form: Form, now: number): void {
   ]);
 }
 
-export function drawModal(p: Painter, state: State, now: number): void {
+/** Dessine la fenêtre ouverte. `zones` reçoit ses boutons cliquables. */
+export function drawModal(p: Painter, state: State, now: number, zones: Zone[] = []): void {
   const modal: Modal | null = state.modal;
   if (!modal) return;
   if (modal.kind === 'form') return drawForm(p, state, modal, now);
@@ -101,6 +103,32 @@ export function drawModal(p: Painter, state: State, now: number): void {
       p.put(at.x + 3 + (i % 3) * 16, at.y + 3 + Math.floor(i / 3), `${String(i + 1).padStart(2)}. ${word}`, 'bright', { bg: 'panel' });
     });
     hint(p, at, [['n', t('j’ai noté les 24 mots')]]);
+    return;
+  }
+
+  if (modal.kind === 'news') {
+    const inner = Math.min(68, p.cols - 6);
+    const lines: Array<{ text: string; tone: Color }> = modal.failed
+      ? [
+          { text: t('Le navigateur ne s’est pas ouvert. L’adresse :'), tone: 'amber' },
+          ...wrapHard(newsUrl(modal.failed, modal.news.version), inner).map((text) => ({ text, tone: 'bright' as const })),
+        ]
+      : modal.news.lines.flatMap((line) =>
+          wrap(line, inner - 2).map((text, i) => ({ text: `${i ? ' ' : '•'} ${text}`, tone: 'text' as const })),
+        );
+    const at = frame(p, state, now, inner + 4, lines.length + 7, t('nouveautés · {version}', { version: modal.news.version }));
+    if (!at.ready) return;
+    const room = Math.max(1, at.h - 7);
+    const shown = lines.length > room ? [...lines.slice(0, room - 1), { text: '…', tone: 'dim' as const }] : lines;
+    shown.forEach((line, i) => p.put(at.x + 2, at.y + 2 + i, line.text, line.tone, { bg: 'panel', max: at.w - 4 }));
+    let x = at.x + 2;
+    const y = at.y + at.h - 4;
+    for (const [key, kind, label] of [['s', 'site', t('Voir sur le site')], ['g', 'github', t('Voir sur GitHub')]] as const) {
+      const text = ` ${key}  ${label} `;
+      zones.push({ x, y, w: width(text), kind, index: 0 });
+      x = p.put(x, y, text, 'accent', { bg: 'sel', bold: true }) + 2;
+    }
+    hint(p, at, [['esc', t('fermer')]]);
     return;
   }
 

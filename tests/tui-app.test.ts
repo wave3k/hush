@@ -11,7 +11,7 @@ import { ClipboardGuard } from '../src/clipboard.ts';
 import { TERMINAL_RESTORE, TuiApp } from '../src/tui/app.ts';
 import { pasteSplitter, PASTE_OFF } from '../src/tui/keys.ts';
 import { renderLayout } from '../src/tui/screens.ts';
-import { emptyFields, emptyTokenDraft, type Hit, type ViewState } from '../src/tui/state.ts';
+import { emptyFields, emptyTokenDraft, SETTINGS_ITEMS, type Hit, type ViewState } from '../src/tui/state.ts';
 import { getLocale, setLocale } from '../src/i18n.ts';
 import { loadConfig, upsertContext } from '../src/config.ts';
 import { removeDir } from './support/rm.ts';
@@ -135,7 +135,7 @@ describe('TuiApp : réglages', () => {
     const app = new TuiApp(home);
     const inner = internals(app);
     inner.state.screen = 'settings';
-    inner.state.settingsSel = 2;
+    inner.state.settingsSel = SETTINGS_ITEMS.indexOf('language');
     inner.state.settings.lang = 'fr';
     try {
       setLocale('fr');

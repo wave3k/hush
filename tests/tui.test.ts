@@ -29,8 +29,10 @@ import {
   requestModal,
   sameRequestView,
   visibleItems,
+  SETTINGS_ITEMS,
   type ViewState,
 } from '../src/tui/state.ts';
+import { DEFAULT_PREFERENCES } from '../src/config.ts';
 import { getLocale, setLocale, t } from '../src/i18n.ts';
 import { colorSeq, colorValue, SIGNAL } from '../src/palette.ts';
 import { isRevoked } from '../src/tokens.ts';
@@ -636,7 +638,7 @@ describe('paramètres', () => {
         pendingAutoLock: null,
         hostname: 'vps-test',
         vaultPath: '/tmp/vault.db',
-        lang: 'fr',
+        lang: 'fr', preferences: DEFAULT_PREFERENCES,
       },
     });
 
@@ -973,8 +975,8 @@ describe('modales adaptatives', () => {
   test('la langue est réglable depuis les réglages', () => {
     const state = unlockedState({
       screen: 'settings',
-      settingsSel: 2,
-      settings: { autoLockSeconds: 15, pendingAutoLock: null, hostname: 'vps-test', vaultPath: '/tmp/vault.db', lang: 'fr' },
+      settingsSel: SETTINGS_ITEMS.indexOf('language'),
+      settings: { autoLockSeconds: 15, pendingAutoLock: null, hostname: 'vps-test', vaultPath: '/tmp/vault.db', lang: 'fr', preferences: DEFAULT_PREFERENCES },
     });
     try {
       setLocale('fr');
@@ -1021,11 +1023,11 @@ describe('finitions', () => {
   test('les réglages défilent : le dernier item est visible quand il est choisi', () => {
     const state = unlockedState({
       screen: 'settings',
-      settingsSel: 6,
-      settings: { autoLockSeconds: 15, pendingAutoLock: null, hostname: 'vps', vaultPath: '/tmp/v.db', lang: 'fr' },
+      settingsSel: SETTINGS_ITEMS.length - 1,
+      settings: { autoLockSeconds: 15, pendingAutoLock: null, hostname: 'vps', vaultPath: '/tmp/v.db', lang: 'fr', preferences: DEFAULT_PREFERENCES },
     });
     const text = stripAnsi(renderView(state, 56, 15));
-    expect(text).toContain('7/7');
+    expect(text).toContain('13/13');
     expect(text).toContain('Diagnostic');
     expect(text).toContain('▸ Diagnostic');
   });

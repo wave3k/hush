@@ -11,7 +11,7 @@ export interface Zone {
   x: number;
   y: number;
   w: number;
-  kind: 'page' | 'folder' | 'item' | 'row';
+  kind: 'page' | 'folder' | 'item' | 'row' | 'site' | 'github';
   index: number;
 }
 

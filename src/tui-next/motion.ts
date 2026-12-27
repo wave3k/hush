@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * Les animations : courtes, calculées à partir d'une heure de départ, et jamais
- * bloquantes (les touches sont lues pendant qu'elles jouent). HUSH_MOTION=0 les
- * coupe toutes.
+ * bloquantes (les touches sont lues pendant qu'elles jouent). Le
+ * réglage « Animations » ou HUSH_MOTION=0 les coupe toutes.
  */
 import { envVar } from '../env.ts';
 
@@ -17,7 +17,12 @@ export const DURATION = {
   shackle: 260,
 } as const;
 
-const enabled = (): boolean => envVar('MOTION') !== '0';
+let wanted = true;
+/** Le réglage enregistré. `HUSH_MOTION`, si elle est posée, l'emporte. */
+export const setMotion = (on: boolean): void => {
+  wanted = on;
+};
+const enabled = (): boolean => (envVar('MOTION') ? envVar('MOTION') !== '0' : wanted);
 
 /** 0 au départ, 1 à la fin, avec un freinage. `null` : rien n'a commencé, donc terminé. */
 export function progress(startedAt: number | null, duration: number, now: number): number {

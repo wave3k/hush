@@ -12,7 +12,9 @@ import { ITEM_TYPES, isItemType, type ItemType } from '../vault.ts';
 import { isRevoked, parseTtl } from '../tokens.ts';
 import { TuiClient } from './client.ts';
 import { ClipboardGuard, clipboardClearSeconds } from '../clipboard.ts';
-import { loadConfig, savePreferences } from '../config.ts';
+import { loadConfig, savePreferences, type Preferences } from '../config.ts';
+import { findLauncher } from '../approvalWindow.ts';
+import { latestNews, markVersionSeen, openNews, pendingNews, type NewsLink } from '../news.ts';
 import type { Zone } from './canvas.ts';
 import { isPrintable, parseInput, PASTE_OFF, PASTE_ON, pasteSplitter, type RawMouse } from './keys.ts';
 import { safeText } from '../text.ts';
@@ -35,6 +37,9 @@ import {
   closeModal,
   cycleFolder,
   CLIPBOARD_CHOICES,
+  isToggle,
+  TOGGLES,
+  formatClipboard,
   emptyFields,
   TOKEN_TTL_CHOICES,
   tokenUseChoices,
@@ -93,6 +98,10 @@ function shortenPath(file: string, max: number): string {
 export const TERMINAL_RESTORE =
   `${PASTE_OFF}\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[0m\x1b[2J\x1b[H\x1b[?1049l`;
 
+/** ?1000h clics, ?1003h survol, ?1006h coordonnées SGR. */
+const MOUSE_ON = '\x1b[?1000h\x1b[?1003h\x1b[?1006h';
+const MOUSE_OFF = '\x1b[?1006l\x1b[?1003l\x1b[?1000l';
+
 export { copyToClipboard } from '../clipboard.ts';
 
 /** Même avertissement que `hush init` : un mot de passe court demande un second ↵. */
@@ -148,6 +157,7 @@ export class TuiApp {
     this.state.remote = this.client.isRemote;
     this.state.contexts = this.client.contexts();
     this.state.setup.lang = getLocale();
+    this.state.settings.preferences = this.client.config.preferences;
   }
 
   async run(): Promise<void> {
@@ -230,6 +240,7 @@ export class TuiApp {
       else {
         await this.refresh().catch(() => undefined);
         this.enforceOwnerPassword(envPassword ?? '');
+        this.offerNews();
       }
     }
 
@@ -248,9 +259,9 @@ export class TuiApp {
   // -------------------------------------------------------------- terminal
 
   private enterTerminal(): void {
-    // ?1049h plein écran, ?25l curseur caché, ?1000h clics, ?1003h survol,
-    // ?1006h coordonnées SGR (le bit 32 dit « mouvement », pas « modificateur »).
-    process.stdout.write(`\x1b[?1049h\x1b[?25l\x1b[2J\x1b[?1000h\x1b[?1003h\x1b[?1006h${PASTE_ON}`);
+    // ?1049h plein écran, ?25l curseur caché.
+    const mouse = this.client.config.preferences.mouse ? MOUSE_ON : '';
+    process.stdout.write(`\x1b[?1049h\x1b[?25l\x1b[2J${mouse}${PASTE_ON}`);
     process.stdin.setRawMode(true);
     process.stdin.resume();
   }
@@ -430,7 +441,8 @@ export class TuiApp {
         pending !== this.requestsSeen.pending ||
         Date.now() - this.requestsSeen.at >= REQUEST_RECHECK_MS;
       // Jamais pendant une saisie (recherche, formulaire) : la frappe en cours irait à la demande.
-      if (unlocked && pending > 0 && stale && !this.state.modal && !this.state.filtering) {
+      const popup = this.state.settings.preferences.requestPopup;
+      if (popup && unlocked && pending > 0 && stale && !this.state.modal && !this.state.filtering) {
         this.requestsSeen = { pending, at: Date.now() };
         void this.showNextRequest();
       }
@@ -439,6 +451,23 @@ export class TuiApp {
     } finally {
       this.statusPending = false;
     }
+  }
+
+  /** Une fois par version, sur un coffre ouvert et si rien d'autre n'attend une réponse. */
+  private offerNews(): void {
+    if (!this.state.unlocked || this.state.modal || this.state.screen === 'onboarding') return;
+    const news = pendingNews(this.client.home);
+    if (news) this.state.modal = { kind: 'news', news, failed: null };
+    markVersionSeen(this.client.home);
+    this.client.config = loadConfig(this.client.home);
+  }
+
+  private followNews(modal: Extract<Modal, { kind: 'news' }>, link: NewsLink): void {
+    void openNews(this.client.home, link, modal.news.version).then((ok) => {
+      if (ok) this.toast(t('changelog ouvert dans le navigateur'), 'ok');
+      else modal.failed = link;
+      this.render();
+    });
   }
 
   /** Ouvre la plus ancienne demande en attente qui n'a pas été repoussée. */
@@ -643,8 +672,9 @@ export class TuiApp {
     const hit = this.hitAt(mouse.x, mouse.y);
 
     // ?1003h : le mouvement allume la cible sous le curseur, sans agir.
+    const onNews = this.state.modal?.kind === 'news' && (hit === null || hit.key.startsWith('news:'));
     if (mouse.motion) {
-      if (mouse.release || this.state.modal) return;
+      if (mouse.release || (this.state.modal && !onNews)) return;
       if (this.state.hover?.action !== hit?.action || this.state.hover?.key !== hit?.key) {
         this.state.hover = hit;
       }
@@ -668,6 +698,10 @@ export class TuiApp {
       this.state.hover = hit;
     }
 
+    if (this.state.modal?.kind === 'news' && hit?.key.startsWith('news:')) {
+      this.followNews(this.state.modal, hit.key === 'news:site' ? 'site' : 'github');
+      return;
+    }
     if (this.state.modal) return;
 
     if (this.state.screen === 'onboarding') {
@@ -1054,6 +1088,7 @@ export class TuiApp {
       hostname: hostname(),
       vaultPath: status?.vault ?? '',
       lang: getLocale(),
+      preferences: loadConfig(this.client.home).preferences,
     };
   }
 
@@ -1069,6 +1104,24 @@ export class TuiApp {
       this.applyAutoLock();
       return;
     }
+    if (item === 'clipboard') {
+      const at = CLIPBOARD_CHOICES.indexOf(this.state.settings.preferences.clipboardClearSeconds as (typeof CLIPBOARD_CHOICES)[number]);
+      const seconds = CLIPBOARD_CHOICES[(Math.max(0, at) + delta + CLIPBOARD_CHOICES.length) % CLIPBOARD_CHOICES.length]!;
+      this.savePreference({ clipboardClearSeconds: seconds });
+      this.clipboard.setDelay(seconds);
+      const value = formatClipboard(seconds);
+      this.toast(
+        envVar('CLIPBOARD_CLEAR')
+          ? t('effacement du presse-papiers : {value} — au prochain lancement, HUSH_CLIPBOARD_CLEAR l’emporte', { value })
+          : t('effacement du presse-papiers : {value}', { value }),
+        'ok',
+      );
+      return;
+    }
+    if (isToggle(item)) {
+      this.toggleSetting(item);
+      return;
+    }
     if (item !== 'autolock') return;
 
     // Le délai d'auto-lock est fixé par le démon : la TUI propose les deux
@@ -1079,12 +1132,38 @@ export class TuiApp {
     this.state.settings.pendingAutoLock = next;
   }
 
+  private savePreference(changes: Partial<Preferences>): void {
+    savePreferences(this.client.home, changes);
+    this.client.config = loadConfig(this.client.home);
+    this.state.settings.preferences = this.client.config.preferences;
+  }
+
+  private toggleSetting(item: keyof typeof TOGGLES): void {
+    const name = TOGGLES[item];
+    const on = !loadConfig(this.client.home).preferences[name];
+    this.savePreference({ [name]: on });
+
+    if (item === 'mouse') {
+      process.stdout.write(on ? MOUSE_ON : MOUSE_OFF);
+      this.state.hover = null;
+      if (!on) this.toast(t('souris coupée : le terminal peut sélectionner du texte'), 'ok');
+    } else if (item === 'request-popup' && !on) {
+      this.toast(t('les demandes attendent : « v » dans la liste pour les ouvrir'), 'info');
+    } else if (item === 'approval-window' && on) {
+      const launcher = findLauncher();
+      this.toast(
+        launcher.ok
+          ? t('Un autre programme de ton compte peut imiter cette fenêtre. Au moindre doute, ferme-la et lance « hush review » toi-même.')
+          : t('elle ne peut pas s’ouvrir ici : {reason}', { reason: launcher.reason }),
+        'info',
+      );
+    }
+  }
+
   /** Bascule fr/en, persiste le choix local et l'applique sans redémarrage. */
   private toggleLanguage(): void {
     const next: Locale = getLocale() === 'fr' ? 'en' : 'fr';
-    const preferences = loadConfig(this.client.home).preferences;
-    savePreferences(this.client.home, { ...preferences, lang: next });
-    this.client.config = loadConfig(this.client.home);
+    this.savePreference({ lang: next });
     setLocale(next);
     this.state.settings.lang = next;
     this.state.setup.lang = next;
@@ -1139,8 +1218,13 @@ export class TuiApp {
       this.applyAutoLock();
       return;
     }
-    if (item === 'language') {
-      this.toggleLanguage();
+    if (item === 'language' || item === 'clipboard' || (item && isToggle(item))) {
+      this.adjustSetting(1);
+      return;
+    }
+    if (item === 'news') {
+      const news = latestNews();
+      if (news) this.state.modal = { kind: 'news', news, failed: null };
       return;
     }
     if (!item || !this.requireLocal()) return;
@@ -1607,6 +1691,8 @@ export class TuiApp {
         autoLockSeconds,
         clipboardClearSeconds: clipboardSeconds,
         lang: this.state.setup.lang,
+        // Rien n'est « nouveau » pour qui vient d'arriver.
+        lastVersion: VERSION,
       });
       // Appliqué à chaud au démon, pas seulement au prochain lancement.
       setLocale(this.state.setup.lang || null);
@@ -1648,9 +1734,7 @@ export class TuiApp {
       case 'right':
       case 'l': {
         const item = SETTINGS_ITEMS[this.state.settingsSel];
-        if (item === 'autolock' || item === 'rotate-autolock' || item === 'language') {
-          this.adjustSetting(key === 'left' || key === 'h' ? -1 : 1);
-        }
+        if (item) this.adjustSetting(key === 'left' || key === 'h' ? -1 : 1);
         break;
       }
       case 'enter':
@@ -2503,6 +2587,11 @@ export class TuiApp {
       case 'notice':
         if (key === 'esc' || key === 'enter') this.state.modal = null;
         break;
+      case 'news':
+        if (key === 'esc' || key === 'enter') this.state.modal = null;
+        else if (key === 's') this.followNews(modal, 'site');
+        else if (key === 'g') this.followNews(modal, 'github');
+        break;
       case 'token-create':
         this.modalTokenCreate(modal, key);
         break;
@@ -2909,6 +2998,7 @@ export class TuiApp {
           );
           await this.refresh();
           this.enforceOwnerPassword(password);
+          this.offerNews();
         } catch (error) {
           modal.error = message(error);
           modal.input = '';

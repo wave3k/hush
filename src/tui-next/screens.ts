@@ -342,12 +342,14 @@ export function paint(p: Painter, state: State, now = Date.now()): Zone[] {
   else settings(p, state, now, zones);
 
   footer(p, footerKeys(state));
-  drawModal(p, state, now);
+  const buttons: Zone[] = [];
+  drawModal(p, state, now, buttons);
   // Un message ne doit cacher aucun des 24 mots d'une clé de secours.
   if (state.modal?.kind !== 'recovery') toast(p, state, now);
   requestOverlay(p, state, now);
   // Une fenêtre couvre la page : rien dessous n'est cliquable.
-  return state.request || state.modal ? [] : zones;
+  if (state.request) return [];
+  return state.modal ? buttons : zones;
 }
 
 /** Vrai tant qu'une image suivante diffère sans que rien ne soit tapé. */
