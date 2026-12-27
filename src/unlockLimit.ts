@@ -58,9 +58,14 @@ export function unlockStatePath(home: string): string {
  * remonte à l'appelant, elle ne dit rien du nombre d'échecs.
  */
 function loadUnlockState(home: string): UnlockState {
-  const path = unlockStatePath(home);
-  if (!existsSync(path)) return { ...EMPTY };
-  const text = whenFree(() => readFileSync(path, 'utf8'));
+  let text: string;
+  try {
+    // Pas d'existsSync avant : il répond « absent » aussi quand l'accès est refusé.
+    text = whenFree(() => readFileSync(unlockStatePath(home), 'utf8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ...EMPTY };
+    throw error;
+  }
   try {
     const raw = JSON.parse(text) as Partial<UnlockState>;
     const failures = Number(raw.failures);
