@@ -92,8 +92,10 @@ taken, trash included, cannot be accepted. The agent is not told that a name is 
 - The command runs before you are asked, on the machine where `hush mcp` runs, under
   the same rule as `hush_exec` (`HUSH_MCP_EXEC`). Denying the proposal does not undo
   what it did, such as a key created at a provider.
-- The agent gets no access to the secret it proposed. A token you gave for a tag does
-  cover it if it carries that tag: check the tags.
+- The agent gets no access to the secret it proposed. A live token by tag with **no
+  limit on uses** does cover it if it carries that tag: check the tags. For a sensitive
+  type, the token must also accept sensitive secrets or name that type. A token with a
+  limited number of uses never covers a secret added after its creation.
 - At most 10 proposals wait at a time. An answer, or 24 hours without one, erases the
   value.
 
