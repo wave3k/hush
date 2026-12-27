@@ -192,7 +192,7 @@ export async function takeUnlockTurn(home: string): Promise<() => void> {
     }
 
     try {
-      if (!alive(Number(readFileSync(lock, 'utf8'))) || Date.now() - statSync(lock).mtimeMs > STALE_MS) {
+      if (Date.now() - statSync(lock).mtimeMs > STALE_MS || !alive(Number(readFileSync(lock, 'utf8')))) {
         unlinkSync(lock);
         continue;
       }
