@@ -11,12 +11,14 @@ identifiers, so existing vaults keep opening.
 
 ## [0.3.1] — 2026-12-27
 
-A fix for Windows, where the wait after too many wrong passwords could be lifted.
-Nothing changes on Linux and macOS. After upgrading, run `hush lock` so that the new
-session daemon takes over.
+Two security fixes: `hush_exec` could return part of a secret when its output was cut,
+and on Windows the wait after too many wrong passwords could be lifted. After
+upgrading, run `hush lock` so that the new session daemon takes over.
 
-### Fixed
+### Security
 
+- `hush_exec` no longer returns the start of a secret when the output is cut at the
+  1 MiB capture limit or by the timeout: only whole copies were masked.
 - Windows: unlocking is refused, with a message naming the file, when the file that
   counts password attempts stays blocked. It used to count as no failed attempts,
   which lifted the wait after too many wrong passwords (#73).

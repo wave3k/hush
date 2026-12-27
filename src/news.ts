@@ -28,6 +28,7 @@ export const NOTES: Array<{ version: string; lines: Array<() => string> }> = [
   {
     version: '0.3.1',
     lines: [
+      () => t('« hush_exec » ne peut plus rendre un morceau de secret quand la sortie de la commande est coupée.'),
       () => t('Windows : un compteur d’essais bloqué par un autre programme ne lève plus l’attente après trop de mots de passe faux.'),
       () => t('Depuis la 0.3.0 : une fenêtre pour répondre aux agents (à activer dans les réglages), et des secrets qu’ils peuvent proposer.'),
     ],
