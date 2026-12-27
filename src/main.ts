@@ -76,8 +76,8 @@ import {
   savedLanguage,
   savePreferences,
   setDefault,
-  upsertContext,
   newContextName,
+  upsertContext,
   type ContextEntry,
 } from './config.ts';
 import { presentPassword, rpcContext, rpcTo } from './remote.ts';
