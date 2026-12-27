@@ -22,12 +22,15 @@ export interface Preferences {
   clipboardClearSeconds: number;
   /** Langue de l'interface : `fr` ou `en`. Vide = français. `HUSH_LANG` l'emporte. */
   lang: string;
+  /** Ouvrir une fenêtre quand un agent local demande un accès (« hush window on »). */
+  approvalWindow: boolean;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
   autoLockSeconds: 900,
   clipboardClearSeconds: 30,
   lang: '',
+  approvalWindow: false,
 };
 
 export interface Config {
@@ -85,6 +88,7 @@ export function loadConfig(home: string): Config {
       3_600,
     ),
     lang: typeof rawPrefs.lang === 'string' ? rawPrefs.lang : '',
+    approvalWindow: rawPrefs.approval_window === true,
   };
 
   return {
@@ -108,8 +112,10 @@ export function savedLanguage(home: string): string {
   }
 }
 
-export function savePreferences(home: string, preferences: Preferences): void {
+/** Un réglage absent garde sa valeur : un écran n'efface pas ceux qu'il ne montre pas. */
+export function savePreferences(home: string, changes: Partial<Preferences>): void {
   const config = loadConfig(home);
+  const preferences: Preferences = { ...config.preferences, ...changes };
   config.preferences = {
     autoLockSeconds: preferenceNumber(preferences.autoLockSeconds, DEFAULT_PREFERENCES.autoLockSeconds, 86_400),
     clipboardClearSeconds: preferenceNumber(
@@ -118,6 +124,7 @@ export function savePreferences(home: string, preferences: Preferences): void {
       3_600,
     ),
     lang: typeof preferences.lang === 'string' ? preferences.lang : '',
+    approvalWindow: preferences.approvalWindow === true,
   };
   saveConfig(home, config);
 }
@@ -143,6 +150,7 @@ export function saveConfig(home: string, config: Config): void {
       clipboard_clear_seconds: config.preferences.clipboardClearSeconds,
       // Stored only when set, so an untouched config stays clean.
       ...(config.preferences.lang ? { lang: config.preferences.lang } : {}),
+      ...(config.preferences.approvalWindow ? { approval_window: true } : {}),
     },
   });
   const path = configPath(home);

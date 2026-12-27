@@ -134,6 +134,12 @@ export async function rpcRaw<T>(entry: ContextEntry, request: Record<string, unk
  */
 const accepted = new Map<string, string>();
 
+/** Mot de passe déjà saisi (« hush review »), ou null pour l'oublier. */
+export function presentPassword(entry: ContextEntry, password: string | null): void {
+  if (password === null) accepted.delete(entry.target);
+  else accepted.set(entry.target, password);
+}
+
 /**
  * Le serveur demande-t-il le mot de passe ? « reason » le dit sans dépendre de sa
  * langue ; les messages restent reconnus pour un serveur pas encore mis à jour.

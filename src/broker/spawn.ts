@@ -12,12 +12,10 @@ import type { StatusPayload } from './protocol.ts';
 export const isCompiled = (main: string = Bun.main): boolean =>
   main.startsWith('/$bunfs') || /^[A-Za-z]:[\\/]~BUN[\\/]/.test(main);
 
-function brokerCommand(): { cmd: string; args: string[] } {
-  if (isCompiled()) {
-    return { cmd: process.execPath, args: ['__broker'] };
-  }
-  const entry = join(import.meta.dir, '..', 'main.ts');
-  return { cmd: process.execPath, args: ['run', entry, '__broker'] };
+/** Ce programme, avec ces arguments : le binaire compilé, ou Bun sur les sources. */
+export function selfCommand(args: string[]): { cmd: string; args: string[] } {
+  if (isCompiled()) return { cmd: process.execPath, args };
+  return { cmd: process.execPath, args: ['run', join(import.meta.dir, '..', 'main.ts'), ...args] };
 }
 
 /**
@@ -49,7 +47,7 @@ export async function ensureBroker(home: string): Promise<void> {
     throw new HushError(t('le démon de session ne répond pas — réessaie dans un instant'));
   }
 
-  const { cmd, args } = brokerCommand();
+  const { cmd, args } = selfCommand(['__broker']);
   const env = brokerEnv(process.env, home);
   if (!envVar('AUTO_LOCK')) {
     try {

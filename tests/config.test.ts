@@ -137,7 +137,7 @@ describe('config', () => {
     savePreferences(home, { autoLockSeconds: 300, clipboardClearSeconds: 15, lang: '' });
 
     const config = loadConfig(home);
-    expect(config.preferences).toEqual({ autoLockSeconds: 300, clipboardClearSeconds: 15, lang: '' });
+    expect(config.preferences).toEqual({ autoLockSeconds: 300, clipboardClearSeconds: 15, lang: '', approvalWindow: false });
     expect(config.vaults.vps).toEqual(entry);
 
     upsertContext(home, { ...entry, name: 'homelab', target: 'ssh://homelab' }, false);

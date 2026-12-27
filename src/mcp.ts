@@ -188,6 +188,13 @@ const tools = (withExec: boolean) => [
   },
 ];
 
+/** La fenêtre qui s'ouvre chez l'humain à chaque nouvelle demande. */
+export interface ApprovalWindow {
+  open(): void;
+  /** Pour hush_status : « on », ou « off » et pourquoi. */
+  state(): string;
+}
+
 export class HushMcp {
   private readonly keys = generateKeyPair();
   private readonly requests = new Map<string, OwnRequest>();
@@ -196,7 +203,7 @@ export class HushMcp {
   requester = 'mcp';
 
   /** Un dossier de coffre local, ou un coffre (local ou distant) déjà ouvert. */
-  constructor(source: string | McpBackend) {
+  constructor(source: string | McpBackend, private readonly window?: ApprovalWindow) {
     this.backend = typeof source === 'string' ? new LocalBackend(source) : source;
   }
 
@@ -235,6 +242,12 @@ export class HushMcp {
     const id = await this.backend.createRequest({ kind, target, reason, requester: this.requester, ...claim }, this.keys.publicRaw);
     const request: OwnRequest = { id, kind, target, reason, usage, status: 'pending', token: null, createdAt: Date.now() };
     this.requests.set(id, request);
+    // Une seule fois par demande déposée, jamais en attendant la réponse.
+    try {
+      this.window?.open();
+    } catch {
+      /* la demande est déposée : elle se traite aussi sans fenêtre */
+    }
     return request;
   }
 
@@ -319,6 +332,7 @@ export class HushMcp {
           active_grants: (await this.activeTokens()).length,
           pending_requests: pending,
           requester: this.requester,
+          ...(this.window ? { approval_window: this.window.state() } : {}),
           ...(this.envToken
             ? {}
             : {
@@ -598,8 +612,8 @@ const sessionWarning = (): string | null =>
     : null;
 
 /** Boucle stdio : une ligne JSON par message, réponses dans l'ordre où elles sont prêtes. */
-export async function runMcp(source: string | McpBackend): Promise<void> {
-  const server = new HushMcp(source);
+export async function runMcp(source: string | McpBackend, window?: ApprovalWindow): Promise<void> {
+  const server = new HushMcp(source, window);
   const inflight = new Set<Promise<void>>();
 
   const send = (value: object) => process.stdout.write(`${JSON.stringify(value)}\n`);

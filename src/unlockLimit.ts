@@ -117,7 +117,7 @@ export function delayFor(failures: number): number {
 const STALE_MS = 60_000;
 const WAIT_MS = 50;
 
-const alive = (pid: number): boolean => {
+export const alive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) return true;
   try {
     process.kill(pid, 0);
