@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { call, socketPath, timeoutFor } from '../src/broker/client.ts';
 import { isCompiled } from '../src/broker/spawn.ts';
 import { insertClient, openDb } from '../src/db.ts';
-import { runCaptured } from '../src/exec.ts';
+import { dropPartialSecret, runCaptured } from '../src/exec.ts';
 import { removeDir } from './support/rm.ts';
 import { WINDOWS } from './support/platform.ts';
 
@@ -225,4 +225,47 @@ test('le binaire compilé se reconnaît sur chaque plateforme', () => {
   expect(isCompiled('B:\\~BUN\\root\\hush.exe')).toBe(true);
   expect(isCompiled('/home/x/hush/src/main.ts')).toBe(false);
   expect(isCompiled('C:\\hush\\src\\main.ts')).toBe(false);
+});
+
+describe('hush_exec : capture coupée', () => {
+  test('un secret coupé par la limite de capture ne sort pas en clair', async () => {
+    const value = `HUSH-TEST-${'A'.repeat(180)}`;
+    // Répétée telle quelle : la coupure à 1 Mio tombe au milieu d'une copie, et le
+    // masquage des copies entières ramène le reste sous la limite de retour.
+    const script = 'process.stdout.write(process.env.CLE.repeat(6000))';
+    for (const stream of ['stdout', 'stderr'] as const) {
+      const result = await runCaptured({
+        command: [process.execPath, '-e', script.replace('stdout', stream)],
+        value,
+        envName: 'CLE',
+        timeoutMs: 10_000,
+      });
+      expect(result.truncated).toBe(true);
+      expect(result[stream]).toContain('[REDACTED]');
+      expect(result[stream]).not.toContain('HUSH-TEST');
+    }
+  });
+
+  test('seul un début de secret en fin de texte est retiré, sous chacune de ses formes', () => {
+    const value = 'abab-abac-é-fin-du-secret';
+    const forms = [value, encodeURIComponent(value), Buffer.from(value).toString('base64'), Buffer.from(value).toString('hex')];
+    for (const form of forms) {
+      for (let length = 1; length < form.length; length += 1) {
+        expect(dropPartialSecret(`journal: ${form.slice(0, length)}`, value)).toBe('journal: ');
+      }
+    }
+    expect(dropPartialSecret('journal: ababab', value)).toBe('journal: ab');
+    expect(dropPartialSecret('abab-abac puis fini.', value)).toBe('abab-abac puis fini.');
+    expect(dropPartialSecret('', value)).toBe('');
+  });
+
+  test('un grand secret répétitif ne bloque pas le serveur', () => {
+    const value = `${'a'.repeat(1024 * 1024 - 1)}b`;
+    const started = performance.now();
+    expect(dropPartialSecret(`${'a'.repeat(500_000)}c${'a'.repeat(500_000)}`, value)).toBe(`${'a'.repeat(500_000)}c`);
+    // Sortie binaire : de longues suites de caractères illisibles.
+    const binary = `${'\uFFFD'.repeat(1_000_000)}x`;
+    expect(dropPartialSecret(binary, value)).toBe(binary);
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
 });

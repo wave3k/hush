@@ -900,6 +900,7 @@ export const EN: Record<string, string> = {
   "nouvelle clé de secours": "new recovery key",
   "{n} mots — affichés une seule fois.": "{n} words — shown only once.",
   "compteur d’essais illisible, un autre programme bloque peut-être ce fichier — réessaie dans un instant : {path}": "the attempt counter cannot be read, another program may be holding this file — try again in a moment: {path}",
+  "« hush_exec » ne peut plus rendre un morceau de secret quand la sortie de la commande est coupée.": "hush_exec can no longer return part of a secret when the output of the command is cut.",
   "Windows : un compteur d’essais bloqué par un autre programme ne lève plus l’attente après trop de mots de passe faux.": "Windows: an attempt counter blocked by another program no longer lifts the wait after too many wrong passwords.",
   "Depuis la 0.3.0 : une fenêtre pour répondre aux agents (à activer dans les réglages), et des secrets qu’ils peuvent proposer.": "Since 0.3.0: a window to answer agents (turn it on in the settings), and secrets they can propose.",
   "trop de tentatives — réessaie dans {n} s": "too many attempts — try again in {n}s",

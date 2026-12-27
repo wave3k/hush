@@ -124,6 +124,42 @@ export function redactSecret(output: string, value: string): { text: string; red
   return { text, redacted };
 }
 
+/**
+ * Longueur du plus long début de `form`, incomplet, sur lequel `text` se termine.
+ * Temps linéaire (Knuth-Morris-Pratt) : essayer chaque longueur bloquerait le
+ * serveur MCP plusieurs secondes sur un grand secret répétitif.
+ */
+function partialTail(text: string, form: string): number {
+  const tail = text.slice(-(form.length - 1));
+  const size = Math.min(form.length, tail.length);
+  // border[i] : plus long début de `form` qui termine aussi form[0..i].
+  const border = new Int32Array(size);
+  for (let i = 1, matched = 0; i < size; i += 1) {
+    while (matched > 0 && form.charCodeAt(i) !== form.charCodeAt(matched)) matched = border[matched - 1]!;
+    if (form.charCodeAt(i) === form.charCodeAt(matched)) matched += 1;
+    border[i] = matched;
+  }
+  let matched = 0;
+  for (let i = 0; i < tail.length; i += 1) {
+    while (matched > 0 && tail.charCodeAt(i) !== form.charCodeAt(matched)) matched = border[matched - 1]!;
+    if (tail.charCodeAt(i) === form.charCodeAt(matched)) matched += 1;
+  }
+  return matched;
+}
+
+/**
+ * Une sortie coupée peut finir au milieu du secret : le masquage ne reconnaît
+ * que les copies entières, donc on retire ce début de secret resté en fin de texte.
+ */
+export function dropPartialSecret(text: string, value: string): string {
+  // La coupure peut aussi tomber au milieu d'un caractère.
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '\uFFFD') end -= 1;
+  const whole = text.slice(0, end);
+  const drop = Math.max(0, ...secretForms(value).map((form) => partialTail(whole, form)));
+  return whole.slice(0, whole.length - drop);
+}
+
 export interface CapturedRun {
   exitCode: number;
   stdout: string;
@@ -265,8 +301,13 @@ export async function runCaptured({ command, value, envName, timeoutMs }: Captur
       child.exited,
     ]);
 
-    const cleanOut = redactSecret(out.toString('utf8'), value);
-    const cleanErr = redactSecret(err.toString('utf8'), value);
+    const clean = (raw: Buffer): { text: string; redacted: boolean } => {
+      const masked = redactSecret(raw.toString('utf8'), value);
+      // Commande arrêtée en route (trop de sortie, délai) : la fin est coupée.
+      return overflow || timedOut ? { ...masked, text: dropPartialSecret(masked.text, value) } : masked;
+    };
+    const cleanOut = clean(out);
+    const cleanErr = clean(err);
     const cut = (text: string): string => (text.length > EXEC_MAX_RETURN ? `${text.slice(0, EXEC_MAX_RETURN)}…` : text);
 
     return {
