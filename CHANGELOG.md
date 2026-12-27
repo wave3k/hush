@@ -9,6 +9,11 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+## [0.3.2] — 2026-12-28
+
+Security fixes for tokens, the audit log, backups and password attempts. After
+upgrading, run `hush lock` so that the new session daemon takes over.
+
 ### Security
 
 - `hush token rotate` refuses a token whose expiry or quota was changed outside Hush.
@@ -27,6 +32,19 @@ identifiers, so existing vaults keep opening.
 - Backup copies are created with mode 0600. Other accounts could read them while they
   were being written, in a folder open to them.
 - Taking over a provisional vault also unpairs every device paired before it.
+
+### Fixed
+
+- An unlock lock file that cannot be read no longer makes Hush spin at full CPU for
+  ever: it waits, removes the lock if it is stale, then gives up (#70).
+- `hush connect` and the terminal interface refuse an empty, invisible, too long or
+  reserved (`local`) context name before using the pairing code. The name used to be
+  saved, and every command then failed to load `config.toml` (#77).
+- `hush audit --json` counts entries in `anchored` and `unanchored`: after a purge,
+  `anchored` could exceed `total`. The number of the last covered entry is in
+  `anchor_seq`.
+- Two messages stayed in French in English: the symbolic link note of `hush doctor`
+  and the "message too large" error of `hush mcp`.
 
 ## [0.3.1] — 2026-12-27
 
