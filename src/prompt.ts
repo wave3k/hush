@@ -85,6 +85,23 @@ export async function promptHidden(label: string): Promise<string> {
   });
 }
 
+/**
+ * Jette ce qui est tapé pendant `ms` : une fenêtre qui prend le focus reçoit la
+ * fin de ce qu'on écrivait ailleurs.
+ */
+export async function discardInput(ms: number): Promise<void> {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) return;
+  const ignore = () => {};
+  stdin.setRawMode(true);
+  stdin.on('data', ignore);
+  stdin.resume();
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  stdin.pause();
+  stdin.off('data', ignore);
+  stdin.setRawMode(false);
+}
+
 /** Ligne simple avec écho, pour les confirmations. */
 export async function promptLine(label: string): Promise<string> {
   if (!process.stdin.isTTY) {

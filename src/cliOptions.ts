@@ -26,6 +26,8 @@ const OPTIONS: Record<string, string[]> = {
   requests: [],
   approve: ['ttl', 'uses', 'allow-sensitive'],
   deny: [],
+  review: ['window'],
+  window: [],
   backup: [],
   'backup auto': ['keep'],
   'restore-backup': [],
@@ -67,7 +69,7 @@ const OPTIONS: Record<string, string[]> = {
  * Commandes qui accordent un accès : un mot en trop y est refusé aussi. « -ttl 5m »
  * ou « —ttl 5m » passaient pour des arguments, et la durée par défaut s'appliquait.
  */
-const MAX_POSITIONAL: Record<string, number> = { approve: 1, 'token create': 1 };
+const MAX_POSITIONAL: Record<string, number> = { approve: 1, review: 0, window: 1, 'token create': 1 };
 
 /** Nombre de retouches entre deux noms, pour proposer le plus proche. */
 function distance(a: string, b: string): number {

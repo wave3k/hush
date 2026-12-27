@@ -7,7 +7,7 @@ import { WORDLIST } from './wordlist.ts';
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { resolve as resolvePath } from 'node:path';
-import { countPending, createRequest, describeClaim, describeTarget, pollRequest, pollRequestSealed, REQUEST_TTL_MS, type AccessRequest, type RequestKind, type RequestTool } from './requests.ts';
+import { countPending, createRequest, describeTarget, pollRequest, pollRequestSealed, REQUEST_TTL_MS, type AccessRequest, type RequestKind, type RequestTool } from './requests.ts';
 import { lendChoices, parseSelection } from './lend.ts';
 import { checkEnvName, defaultEnvName, execWithSecret } from './exec.ts';
 import { checkGithubToken } from './githubCheck.ts';
@@ -19,7 +19,7 @@ import { hostname } from 'node:os';
 import { hushHome, vaultPath } from './paths.ts';
 import { getClient, getMetaText, openDb, readMeta, touchClient } from './db.ts';
 import { HushError, AuthError } from './errors.ts';
-import { promptHidden, promptLine, readAllStdin, readAllStdinLimited, resolveNewPassword, resolvePassword } from './prompt.ts';
+import { discardInput, promptHidden, promptLine, readAllStdin, readAllStdinLimited, resolveNewPassword, resolvePassword } from './prompt.ts';
 import { mnemonicToEntropy, normalizeMnemonic } from './mnemonic.ts';
 import { inspectVault, type DoctorReport } from './doctor.ts';
 import { checkPermissions, fixPermissions } from './permissions.ts';
@@ -73,11 +73,14 @@ import {
   removeContext,
   renameContext,
   savedLanguage,
+  savePreferences,
   setDefault,
   upsertContext,
   type ContextEntry,
 } from './config.ts';
-import { rpcContext, rpcTo } from './remote.ts';
+import { presentPassword, rpcContext, rpcTo } from './remote.ts';
+import { claimWindow, findLauncher, openApprovalWindow, releaseWindow, windowBusy } from './approvalWindow.ts';
+import { requestLines, review, sensitiveLine, type ReviewIo, type ReviewVault } from './review.ts';
 import { checkArguments } from './cliOptions.ts';
 import { buildAuditExport, parseWhen, writeAuditExport } from './auditExport.ts';
 import { DEFAULT_TOKEN_TTL, describeScope, describeToken, parseTtl, readWithToken, type TokenInfo, SENSITIVE_TYPES, tokenCovers } from './tokens.ts';
@@ -123,7 +126,7 @@ interface Parsed {
 }
 
 /** Flags sans valeur. Tous les autres en exigent une. */
-const BOOLEAN_FLAGS = new Set(['json', 'trash', 'clear-tags', 'yes', 'copy', 'help', 'new-recovery-key', 'reseal', 'denied', 'fix-permissions', 'allow-sensitive', 'value-stdin', 'force', 'allow-demo', 'stdin', 'provisional']);
+const BOOLEAN_FLAGS = new Set(['json', 'trash', 'clear-tags', 'yes', 'copy', 'help', 'new-recovery-key', 'reseal', 'denied', 'fix-permissions', 'allow-sensitive', 'value-stdin', 'force', 'window', 'allow-demo', 'stdin', 'provisional']);
 
 function parseArgs(argv: string[]): Parsed {
   const positional: string[] = [];
@@ -980,17 +983,10 @@ async function cmdApprove(flags: Record<string, FlagValue>, positional: string[]
     // demande de taper « oui », et sans terminal le coffre refuse.
     const askSensitive = shown.sensitive.length > 0 && !op.allowSensitive && process.stdin.isTTY === true;
     if (askSensitive || flags.yes !== true) {
-      ui.err(t('{requester} demande {target}', { requester: ui.bright(safeText(shown.requester)), target: ui.bright(safeText(describeTarget(shown))) }));
-      ui.err(ui.dim(t('  raison déclarée : {reason}', { reason: safeText(shown.reason || '—') })));
-      const claim = describeClaim(shown);
-      if (claim) {
-        ui.err(t('  annonce de l’agent : {claim}', { claim: safeText(claim) }));
-        ui.err(ui.dim(t('  (non vérifiée : l’accès accordé ne se limite pas à cet usage)')));
-      }
-      ui.err(ui.dim(t('  secrets ouverts : {n}', { n: shown.matches ?? 0 })));
+      for (const line of requestLines(shown)) ui.err(line);
     }
     if (askSensitive) {
-      ui.err(ui.warn(t('  inclut des secrets sensibles — {names}', { names: safeText(shown.sensitive.join(', ')) })));
+      ui.err(sensitiveLine(shown));
       const answer = await promptLine(t('Accorder quand même ? Tape « oui » pour confirmer : '));
       if (answer.trim().toLowerCase() !== t('oui')) {
         ui.out(ui.dim(t('annulé')));
@@ -1029,6 +1025,126 @@ async function cmdDeny(flags: Record<string, FlagValue>, positional: string[]): 
   }
   ui.out(`${ui.ok('✓')} ${t('Demande {id} refusée', { id: request.id })} ${ui.dim(safeText(`(${request.requester} · ${describeTarget(request)})`))}`);
 }
+
+/** Sans réponse pendant ce temps, « hush review » s'arrête : le mot de passe est en mémoire. */
+const REVIEW_IDLE_MS = 5 * 60_000;
+/** Une fenêtre qui vient de prendre le focus reçoit la fin de ce qu'on tapait ailleurs. */
+const REVIEW_SETTLE_MS = 1000;
+
+/**
+ * hush review : traiter les demandes une par une. Avec --window, c'est la fenêtre
+ * ouverte par « hush mcp » (approvalWindow.ts).
+ */
+async function cmdReview(flags: Record<string, FlagValue>): Promise<void> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new HushError(t('« hush review » pose des questions : lance-la dans un terminal (sinon : hush pending, hush approve, hush deny)'));
+  }
+  const dir = home(flags);
+  const inWindow = flags.window === true;
+  if (inWindow && !claimWindow(dir)) return;
+
+  // Accorder demande le mot de passe maître, jamais une session ni un jeton hérités.
+  for (const name of ['SESSION', 'TOKEN', 'PASSWORD']) {
+    delete process.env[`HUSH_${name}`];
+    delete process.env[`COLDVAULT_${name}`];
+  }
+
+  const idle = setTimeout(() => {
+    if (inWindow) releaseWindow(dir, true);
+    process.stdin.setRawMode(false);
+    ui.out();
+    ui.out(ui.dim(t('sans réponse : les demandes restent en attente')));
+    process.exit(0);
+  }, REVIEW_IDLE_MS);
+  const io: ReviewIo = {
+    say: ui.out,
+    ask: async (label) => (idle.refresh(), await promptLine(label)),
+    askHidden: async (label) => (idle.refresh(), await promptHidden(label)),
+  };
+
+  let quiet = true;
+  try {
+    const target = currentTarget(flags);
+    const vault: ReviewVault = {
+      label: target.kind === 'ssh' ? `${target.entry.name} (${target.entry.target})` : vaultPath(dir),
+      usePassword: (password) => {
+        if (target.kind === 'ssh') presentPassword(target.entry, password);
+        else acceptedPassword = password;
+      },
+      call: (op) => adminCall(flags, op),
+    };
+    if (inWindow) {
+      process.stdout.write('\u001b]2;Hush\u0007'); // titre de la fenêtre
+      await discardInput(REVIEW_SETTLE_MS);
+    }
+    const result = await review(vault, io);
+    quiet = result.denied + result.later > 0;
+  } catch (error) {
+    if (!inWindow) throw error;
+    // La fenêtre se ferme avec le programme : laisser le temps de lire.
+    ui.out(ui.bad(error instanceof Error ? error.message : String(error)));
+    await io.ask(t('[Entrée] pour fermer '));
+  } finally {
+    clearTimeout(idle);
+    if (inWindow) releaseWindow(dir, quiet);
+  }
+}
+
+/** hush window [on|off|test] : la fenêtre d'approbation, désactivée par défaut. */
+async function cmdWindow(flags: Record<string, FlagValue>, positional: string[]): Promise<void> {
+  const dir = home(flags);
+  const { preferences } = loadConfig(dir);
+  const action = positional[0] ?? '';
+
+  if (action === 'test') {
+    const target = currentTarget(flags);
+    const failed = openApprovalWindow(dir, target.kind === 'ssh' ? target.entry.name : null);
+    if (failed) throw new HushError(t('la fenêtre ne s’ouvre pas : {reason}', { reason: failed }));
+    ui.out(`${ui.ok('✓')} ${t('fenêtre ouverte')}`);
+    return;
+  }
+  if (action === 'on' || action === 'off') {
+    preferences.approvalWindow = action === 'on';
+    savePreferences(dir, { approvalWindow: preferences.approvalWindow });
+  } else if (action) {
+    throw new HushError(t('usage : hush window [on|off|test]'));
+  }
+
+  const launcher = findLauncher();
+  if (isJson(flags)) {
+    ui.json({ enabled: preferences.approvalWindow, available: launcher.ok, ...(launcher.ok ? {} : { reason: launcher.reason }) });
+    return;
+  }
+  ui.out(preferences.approvalWindow ? t('fenêtre d’approbation : activée') : t('fenêtre d’approbation : désactivée'));
+  if (!launcher.ok) ui.out(ui.warn(t('  elle ne peut pas s’ouvrir ici : {reason}', { reason: launcher.reason })));
+  if (preferences.approvalWindow && windowBusy(dir) === 'quiet') {
+    ui.out(ui.dim(t('  en pause quelques minutes après un refus ou une fenêtre fermée')));
+  }
+  if (action === 'on') {
+    ui.out(ui.dim(t('  Un autre programme de ton compte peut imiter cette fenêtre. Au moindre doute, ferme-la et lance « hush review » toi-même.')));
+  }
+}
+
+/** Le réglage est relu à chaque demande : « hush window off » vaut aussitôt. */
+const mcpWindow = (dir: string, context: string | null) => {
+  const enabled = (): boolean => {
+    try {
+      return loadConfig(dir).preferences.approvalWindow;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    open: (): void => {
+      if (enabled() && windowBusy(dir) === null) openApprovalWindow(dir, context);
+    },
+    state: (): string => {
+      if (!enabled()) return 'off';
+      const launcher = findLauncher();
+      return launcher.ok ? 'on' : `off (${launcher.reason})`;
+    },
+  };
+};
 
 // ---------------------------------------------------------------- sauvegardes
 
@@ -2655,6 +2771,8 @@ function cmdHelp(): void {
   ui.out(`    hush pending                     ${t('demandes d’accès en attente (requests : toutes)')}`);
   ui.out(`    hush approve <id>                ${t('accorder (--ttl 10m, --uses 1|unlimited, --allow-sensitive, --yes)')}`);
   ui.out(`    hush deny <id>                   ${t('refuser')}`);
+  ui.out(`    hush review                      ${t('traiter les demandes une par une')}`);
+  ui.out(`    hush window [on|off|test]        ${t('ouvrir une fenêtre à chaque demande (désactivé par défaut)')}`);
   ui.out();
   ui.out(`  ${ui.accent(t('Sauvegardes'))}`);
   ui.out();
@@ -2842,9 +2960,10 @@ async function main(): Promise<void> {
         // Le serveur tourne ici et lit le coffre du VPS par SSH : les commandes de
         // hush_exec restent sur cette machine, et l'humain approuve d'ici.
         const { RemoteBackend } = await import('./mcpBackend.ts');
-        await runMcp(new RemoteBackend(target.entry));
+        await runMcp(new RemoteBackend(target.entry), mcpWindow(home(flags), target.entry.name));
       } else {
-        await runMcp(requireLocalVault(flags, 'mcp'));
+        const dir = requireLocalVault(flags, 'mcp');
+        await runMcp(dir, mcpWindow(dir, null));
       }
       break;
     }
@@ -2857,6 +2976,12 @@ async function main(): Promise<void> {
       break;
     case 'deny':
       await cmdDeny(flags, positional);
+      break;
+    case 'review':
+      await cmdReview(flags);
+      break;
+    case 'window':
+      await cmdWindow(flags, positional);
       break;
     case 'restore-backup':
       await cmdRestoreBackup(flags, positional);
