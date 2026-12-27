@@ -12,7 +12,7 @@
  * fois le mot de passe donné.
  */
 import { spawn } from 'node:child_process';
-import { readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { brokerEnv, selfCommand } from './broker/spawn.ts';
@@ -185,7 +185,31 @@ export function windowEnv(base: NodeJS.ProcessEnv, home: string): NodeJS.Process
   return env;
 }
 
-let launchedAt = 0;
+const launchPath = (home: string): string => join(home, 'approval-window.launch');
+
+/**
+ * Entre le lancement et `claimWindow`, le terminal démarre : ce fichier retient la
+ * place, pour tous les « hush mcp » du dossier. Un seul d'entre eux obtient vrai.
+ */
+export function claimLaunch(home: string, now = Date.now()): boolean {
+  const path = launchPath(home);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      writeFileSync(path, String(now), { flag: 'wx', mode: 0o600 });
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return true; // dossier en lecture seule
+    }
+    try {
+      // L'heure du fichier, pas son contenu : l'autre processus vient peut-être de le créer.
+      if (Math.abs(now - statSync(path).mtimeMs) < LAUNCH_MS) return false;
+      unlinkSync(path);
+    } catch {
+      /* retiré entre-temps */
+    }
+  }
+  return false;
+}
 
 /**
  * Ouvre la fenêtre. Renvoie la raison si elle ne s'ouvre pas. Sous Windows, la fin
@@ -196,8 +220,7 @@ export async function openApprovalWindow(home: string, context: string | null): 
   const launcher = findLauncher();
   if (!launcher.ok) return launcher.reason;
   const now = Date.now();
-  if (windowBusy(home, now) === 'open' || Math.abs(now - launchedAt) < LAUNCH_MS) return t('déjà ouverte');
-  launchedAt = now;
+  if (windowBusy(home, now) === 'open' || !claimLaunch(home, now)) return t('déjà ouverte');
 
   const { argv, env, script } = launcher.wrap(reviewCommand(home, context), home);
   if (script) {
@@ -213,7 +236,7 @@ export async function openApprovalWindow(home: string, context: string | null): 
     cwd: homedir(),
     env: { ...windowEnv(process.env, home), ...env },
   });
-  return new Promise((done) => {
+  const failed = await new Promise<string | null>((done) => {
     child.on('error', (error) => done(error.message));
     if (process.platform === 'win32') {
       child.on('exit', (code) => done(code === 0 ? null : t('PowerShell a échoué (code {code})', { code: code ?? '?' })));
@@ -224,4 +247,7 @@ export async function openApprovalWindow(home: string, context: string | null): 
       });
     }
   });
+  // Rien ne s'est ouvert : la prochaine demande peut réessayer tout de suite.
+  if (failed) rmSync(launchPath(home), { force: true });
+  return failed;
 }

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { claimWindow, findLauncher, QUIET_MS, releaseWindow, reviewCommand, windowBusy, windowEnv, windowStatePath } from '../src/approvalWindow.ts';
+import { claimLaunch, claimWindow, findLauncher, QUIET_MS, releaseWindow, reviewCommand, windowBusy, windowEnv, windowStatePath } from '../src/approvalWindow.ts';
 import { loadConfig, savePreferences } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
 import { AuthError, HushError } from '../src/errors.ts';
@@ -207,6 +207,17 @@ describe('fenêtre : une à la fois, sans insister', () => {
     claimWindow(home);
     releaseWindow(home, true);
     expect(windowBusy(home)).toBe('quiet');
+  });
+
+  test('deux « hush mcp » au même moment : un seul lance un terminal', async () => {
+    const home = tempHome();
+    const module = join(import.meta.dir, '../src/approvalWindow.ts');
+    const script = `const { claimLaunch } = await import(${JSON.stringify(module)}); console.log(claimLaunch(${JSON.stringify(home)}));`;
+    const runs = Array.from({ length: 3 }, () => Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe' }));
+    const answers = await Promise.all(runs.map((run) => new Response(run.stdout).text()));
+    expect(answers.filter((answer) => answer.trim() === 'true')).toHaveLength(1);
+    // Un terminal qui n'est jamais arrivé ne bloque pas les suivants.
+    expect(claimLaunch(home, Date.now() + 6000)).toBe(true);
   });
 
   test('un fichier d’état abîmé ou une pause trop longue ne bloquent rien', () => {
