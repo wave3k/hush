@@ -785,7 +785,7 @@ export async function runMcp(source: string | McpBackend, window?: ApprovalWindo
 
   for await (const line of boundedLines(process.stdin)) {
     if (line === null) {
-      send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'message trop grand' } });
+      send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: t('message trop grand') } });
       continue;
     }
     if (!line.trim()) continue;

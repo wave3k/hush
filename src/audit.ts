@@ -592,14 +592,14 @@ export function readAudit(ctx: AuditKeyCtx, filter: AuditFilter = {}): AuditRepo
   }
 
   const total = rows.length;
-  const last = total ? rows[total - 1].seq : 0;
-  const anchored = Math.min(anchor.seq, last);
+  // Des entrées, pas des numéros : après une purge, le journal ne part plus de 1.
+  const anchored = rows.filter((row) => row.seq <= anchor.seq).length;
 
   return {
     state: problems.length ? 'altéré' : 'ok',
     total,
     anchored,
-    unanchored: Math.max(0, last - anchored),
+    unanchored: total - anchored,
     problems,
     entries: applyFilter(entries, filter),
   };
