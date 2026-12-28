@@ -73,8 +73,11 @@ export type Modal =
   | { kind: 'history'; name: string; versions: VersionInfo[] | null; sel: number }
   /** Nouveautés de la version. `failed` : le navigateur ne s'est pas ouvert, on montre l'adresse. */
   | { kind: 'news'; news: News; failed: NewsLink | null }
-  /** Secret proposé par un agent. `value` : sa valeur, une fois demandée. */
-  | { kind: 'proposal'; proposal: Proposal; value: string | null; openedAt: number; busy: boolean; error: string | null }
+  /**
+   * Secret proposé par un agent. `value` : sa valeur, une fois demandée.
+   * `seen` : la fiche a été affichée en entier au moins une fois ; sinon, elle ne s'accepte pas.
+   */
+  | { kind: 'proposal'; proposal: Proposal; value: string | null; openedAt: number; busy: boolean; error: string | null; seen?: boolean }
   | { kind: 'help' };
 
 export interface State {
@@ -354,8 +357,9 @@ function modalKey(state: State, modal: Modal, key: Key, size: { cols: number; ro
       if (modal.value === null) return { kind: 'proposal', action: 'reveal' };
       modal.value = null;
     } else if (key.name === 'o') {
-      if (!modal.proposal.exists) return { kind: 'proposal', action: 'accept' };
-      modal.error = t('ce nom est déjà pris (corbeille comprise) : impossible à ajouter');
+      if (!modal.seen) modal.error = t('fiche incomplète à l’écran : agrandis le terminal ou passe par « hush review »');
+      else if (!modal.proposal.exists) return { kind: 'proposal', action: 'accept' };
+      else modal.error = t('ce nom est déjà pris (corbeille comprise) : impossible à ajouter');
     } else modal.error = t('o pour ajouter, x pour refuser');
     return REDRAW;
   }

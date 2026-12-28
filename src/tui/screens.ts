@@ -3182,6 +3182,7 @@ function drawProposal(cv: Canvas, modal: Extract<Modal, { kind: 'proposal' }>): 
   // La dernière rangée est à l'erreur ; ce qui ne tient pas est annoncé.
   const room = Math.max(1, modalRows(box) - (modal.error ? 1 : 0));
   const shown = body.length > room ? body.slice(0, room - 1) : body;
+  if (modal.value === null && shown.length === body.length) modal.seen = true;
   shown.forEach((line, index) => {
     const y = box.y + 2 + index;
     cv.put(box.x + 3, y, line.label, style(C.dim, C.bgModal));

@@ -13,6 +13,7 @@ import { doctorForm, itemForm, itemOptions, passwordForm, read, tokenForm, token
 import { CONFIRM_ARM_MS, forget, handleKey, initialState, open as openModal, paste, type State } from '../src/tui-next/model.ts';
 import { Painter } from '../src/tui-next/painter.ts';
 import { animating, paint } from '../src/tui-next/screens.ts';
+import { proposalRows, type Proposal } from '../src/proposals.ts';
 import { removeDir } from './support/rm.ts';
 
 const FAKE_REQUEST: AccessRequest = {
@@ -460,5 +461,46 @@ describe('rendu : textes longs et terminal étroit', () => {
     expect(bottom).toContain('Dernière note.');
     press_(state, 'up');
     expect(await render(state)).toContain('de plus · ↓');
+  });
+});
+
+describe('secret proposé : on n’accepte que ce qui est affiché', () => {
+  const proposal = (tags: string[], type = 'api_token') => ({
+    id: 'a1b2c3d4e5f60718', name: 'npm', type, tags, username: null, url: null, notes: null, reason: 'essai', requester: 'mcp:essai',
+    command: null, value_length: 12, exists: false, created_at: Date.now(), expires_at: Date.now() + 60_000, status: 'pending', decided_at: null, digest: 'd',
+  }) as unknown as Proposal;
+  const show = (tags: string[]): State => {
+    const state = unlocked();
+    openModal(state, { kind: 'proposal', proposal: proposal(tags), value: null, openedAt: 0, busy: false, error: null });
+    return state;
+  };
+
+  test('une fiche jamais dessinée ne s’accepte pas', () => {
+    expect(press_(show(['dev']), 'o')).toEqual({ kind: 'redraw' });
+  });
+
+  test('une fiche coupée ne s’accepte pas', async () => {
+    const state = show(Array.from({ length: 32 }, (_, i) => `tag-${i}-${'x'.repeat(50)}`));
+    await render(state);
+    expect(press_(state, 'o')).toEqual({ kind: 'redraw' });
+  });
+
+  test('afficher la valeur ne débloque pas une fiche coupée', async () => {
+    const state = show(Array.from({ length: 32 }, (_, i) => `tag-${i}-${'x'.repeat(50)}`));
+    await render(state);
+    (state.modal as { value: string | null }).value = 'v';
+    await render(state);
+    expect(press_(state, 'o')).toEqual({ kind: 'redraw' });
+  });
+
+  test('une fiche entière s’accepte', async () => {
+    const state = show(['dev']);
+    await render(state);
+    expect(press_(state, 'o')).toEqual({ kind: 'proposal', action: 'accept' });
+  });
+
+  test('le type n’envoie aucune séquence au terminal', () => {
+    const text = proposalRows(proposal([], 'note\x1b[2J\x1b]52;c;AAAA\x07')).map((row) => row.text).join('');
+    expect(text).not.toMatch(/[\x00-\x1f]/);
   });
 });

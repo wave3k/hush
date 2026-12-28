@@ -304,6 +304,60 @@ describe('décider', () => {
     }
   });
 
+  test('TUI classique : une fiche jamais vue en entier ne s’accepte pas', async () => {
+    const ctx = await setup();
+    const id = propose(ctx, 'npm');
+    const proposal = { ...getProposal(ctx, id), tags: Array.from({ length: 32 }, (_, i) => `tag-${i}-${'x'.repeat(50)}`) };
+    const app = new TuiApp(ctx.path.replace(/[^/\\]+$/, '')) as any;
+    const done: string[] = [];
+    Object.assign(app.client, { acceptProposal: async (accepted: string) => void done.push(accepted) });
+    app.refresh = async () => {};
+    app.state.unlocked = true;
+    const write = process.stdout.write;
+    process.stdout.write = (() => true) as typeof write;
+    try {
+      const modal = { kind: 'proposal', proposal, value: null, openedAt: 0 } as any;
+      app.state.modal = modal;
+      const press = async (rows: number, key = 'o'): Promise<void> => {
+        renderLayout(app.state, 100, rows);
+        app.modalProposal(modal, key);
+        await Bun.sleep(5);
+      };
+      // Jamais dessinée, puis coupée : refusée.
+      app.modalProposal(modal, 'o');
+      expect(modal.error).toBeDefined();
+      modal.error = undefined;
+      await press(15);
+      expect(modal.error).toBeDefined();
+      // Afficher la valeur ne débloque rien.
+      modal.error = undefined;
+      modal.value = 'v';
+      await press(15);
+      expect(modal.error).toBeDefined();
+      expect(done).toEqual([]);
+
+      // La plus petite hauteur où la fiche tient : une erreur affichée n'y bloque pas.
+      modal.value = null;
+      modal.error = undefined;
+      let rows = 15;
+      for (; !modal.seen; rows += 1) renderLayout(app.state, 100, rows);
+      await press(rows - 1, 'enter');
+      expect(modal.error).toBeDefined();
+      await press(rows - 1);
+      expect(done).toEqual([id]);
+
+      // Terminal agrandi pendant qu'une erreur occupe la rangée manquante : pas de blocage.
+      Object.assign(modal, { seen: undefined, error: 'x' });
+      app.state.modal = modal;
+      await press(rows - 1);
+      expect(done).toEqual([id]);
+      await press(rows - 1);
+      expect(done).toEqual([id, id]);
+    } finally {
+      process.stdout.write = write;
+    }
+  });
+
   test('TUI next : armement, nom pris, plus tard', async () => {
     const ctx = await setup();
     const proposal = getProposal(ctx, propose(ctx, 'github'));
@@ -312,7 +366,7 @@ describe('décider', () => {
     const size = { cols: 80, rows: 24 };
     const key = (name: string) => ({ name, sequence: name });
     const show = (exists: boolean) =>
-      openModal(state, { kind: 'proposal', proposal: { ...proposal, exists }, value: null, openedAt: now, busy: false, error: null });
+      openModal(state, { kind: 'proposal', proposal: { ...proposal, exists }, value: null, openedAt: now, busy: false, error: null, seen: true });
     show(false);
     expect(handleKey(state, key('o'), size, now + CONFIRM_ARM_MS)).toEqual({ kind: 'none' });
     expect(handleKey(state, key('o'), size, now + 2000)).toEqual({ kind: 'proposal', action: 'accept' });

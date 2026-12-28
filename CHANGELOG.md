@@ -9,6 +9,23 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+## [0.3.3] — 2026-12-28
+
+Three security fixes for the secrets proposed by agents, added in 0.3.0, and for
+remote vaults in the terminal interfaces. After upgrading, run `hush lock` so that the
+new session daemon takes over, and upgrade the machine that holds a remote vault too.
+
+### Security
+
+- Accepting a proposed secret checks the vault's integrity first, like every other
+  write. It used to reseal a file modified outside Hush, which hid the change from
+  `hush doctor`, and to skip the pending key renewals.
+- The terminal interfaces forget the master password of a remote vault again once the
+  auto-lock delay has passed: polling for proposed secrets counted as activity.
+- A proposed secret can be accepted from the terminal interfaces only once all of it has
+  been on screen: a tag that gives existing tokens access to it could be cut off. Its
+  type can no longer send control sequences to the terminal, `hush review` included.
+
 ## [0.3.2] — 2026-12-28
 
 Security fixes for tokens, the audit log, backups and password attempts. After

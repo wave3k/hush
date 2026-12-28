@@ -26,6 +26,14 @@ export interface News {
  */
 export const NOTES: Array<{ version: string; lines: Array<() => string> }> = [
   {
+    version: '0.3.3',
+    lines: [
+      () => t('Un secret proposé par un agent ne s’accepte que si sa fiche a été affichée en entier.'),
+      () => t('Accepter un secret proposé est refusé si le coffre a été modifié hors de Hush.'),
+      () => t('Coffre distant : l’interface oublie de nouveau le mot de passe après le délai d’inactivité.'),
+    ],
+  },
+  {
     version: '0.3.2',
     lines: [
       () => t('Correctifs de sécurité : jetons modifiés hors de Hush, journal, sauvegardes et essais de mot de passe. Le détail est dans le changelog.'),

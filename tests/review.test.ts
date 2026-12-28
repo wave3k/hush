@@ -17,6 +17,9 @@ import { createRequest, getRequest } from '../src/requests.ts';
 import { review, type ReviewIo, type ReviewVault } from '../src/review.ts';
 import { generateKeyPair } from '../src/sealed.ts';
 import { addItem, initVault, unlockVault, type VaultContext } from '../src/vault.ts';
+import { auditPublicKey } from '../src/audit.ts';
+import { checkIntegrity } from '../src/integrity.ts';
+import { createProposal, getProposal } from '../src/proposals.ts';
 import { expectMode } from './support/platform.ts';
 import { removeDir } from './support/rm.ts';
 
@@ -305,5 +308,20 @@ describe('fenêtre : réglage et MCP', () => {
     expect(reply.isError).toBeUndefined();
     expect(reply.content[0]!.text).toContain('en attente');
     mcp.close();
+  });
+});
+
+describe('proposition acceptée sur un coffre modifié hors de Hush', () => {
+  test('refusée, et le sceau n’est pas refait', async () => {
+    const ctx = await setup();
+    const id = createProposal(ctx.db, { name: 'npm', requester: 'mcp:essai' }, 'valeur-proposee', auditPublicKey(ctx.db)!);
+    const { digest } = getProposal(ctx, id);
+    // Une suppression écrite directement dans le fichier, sans mot de passe.
+    ctx.db.query('UPDATE items SET deleted_at = ? WHERE rowid = 1').run(Date.now());
+    expect(checkIntegrity(ctx)).not.toBe('ok');
+
+    await expect(executeAdminOp(ctx, { op: 'proposal.accept', id, digest }, { kind: 'local' })).rejects.toThrow();
+    expect(checkIntegrity(ctx)).not.toBe('ok');
+    expect(getProposal(ctx, id).status).toBe('pending');
   });
 });
