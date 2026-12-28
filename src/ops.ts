@@ -412,6 +412,14 @@ export async function executeAdminOp(ctx: VaultContext, op: AdminDataOp, actor?:
   // Nom lu avant l'opération : une rotation remplace le jeton.
   const item = logged ? adminItem(ctx, op) : null;
   try {
+    // Un jeton modifié hors de Hush perd ses clés avant que sa rotation soit
+    // refusée : dans la transaction, le refus annulerait ce nettoyage.
+    if (op.op === 'token.rotate') {
+      atomic(ctx.db, () => {
+        verifyIntegrity(ctx);
+        maintainKeys(ctx);
+      });
+    }
     return atomic(ctx.db, () => {
       const result = runAdmin(ctx, op, actor);
       if (logged) {

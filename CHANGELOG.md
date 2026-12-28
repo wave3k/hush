@@ -17,7 +17,7 @@ upgrading, run `hush lock` so that the new session daemon takes over.
 ### Security
 
 - `hush token rotate` refuses a token whose expiry or quota was changed outside Hush.
-  It used to turn it into a valid token.
+  It used to turn it into a valid token. The refused token also loses its access.
 - A token created before 0.2.4 that has no use count in the vault file is no longer
   taken for unlimited on upgrade: the count may have been erased. It keeps its secrets,
   receives no new ones and cannot be rotated: create a new one. Vaults already upgraded
