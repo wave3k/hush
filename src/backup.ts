@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { t } from './i18n.ts';
 import { Database } from 'bun:sqlite';
-import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdtempSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { appendAudit, readAudit, type AuditActor, type AuditState } from './audit.ts';
@@ -74,16 +74,21 @@ function freeName(base: string): string {
 export const defaultBackupPath = (home: string): string => join(home, 'backups', `hush-${stamp()}.db`);
 
 /**
- * `VACUUM INTO` créerait le fichier avec l'umask (souvent 0644) : on le crée
- * d'abord vide en 0600, SQLite le remplit et son journal reprend ce mode.
+ * `VACUUM INTO` crée le fichier avec l'umask (souvent 0644) : on la resserre le
+ * temps de l'appel, qui est synchrone. Créer d'abord le fichier vide en 0600 ne
+ * marche pas partout : le SQLite de macOS refuse une destination qui existe.
  */
 export function vacuumPrivate(db: Database, dest: string): void {
-  closeSync(openSync(dest, 'wx', 0o600));
+  if (existsSync(dest)) throw new HushError(t('{target} existe déjà — choisis un autre nom', { target: dest }));
+  const previous = process.umask(0o077);
   try {
     db.query('VACUUM INTO ?').run(dest);
   } catch (error) {
-    rmSync(dest, { force: true });
+    // Apparu entre-temps, le fichier n'est pas à nous : on ne l'efface pas.
+    if (!(error instanceof Error && error.message.includes('already exists'))) rmSync(dest, { force: true });
     throw error;
+  } finally {
+    process.umask(previous);
   }
 }
 

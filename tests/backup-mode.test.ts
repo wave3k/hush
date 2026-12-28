@@ -4,7 +4,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createBackup } from '../src/backup.ts';
+import { createBackup, vacuumPrivate } from '../src/backup.ts';
 import { createColdBackup } from '../src/backupCold.ts';
 import { openDb } from '../src/db.ts';
 import { initVault, unlockVault } from '../src/vault.ts';
@@ -39,4 +39,31 @@ describe.skipIf(process.platform === 'win32')('droits d’une sauvegarde à sa c
       db.close();
     }
   });
+});
+
+// Le SQLite de macOS refuse une destination qui existe, même vide ; celui de Linux l'accepte.
+test('SQLite reçoit une destination qui n’existe pas encore, et l’umask est rendue', () => {
+  const dir = fs.mkdtempSync(join(tmpdir(), 'hush-mode-'));
+  dirs.push(dir);
+  const dest = join(dir, 'copie.db');
+  const before = process.umask();
+  let existed: boolean | null = null;
+  const db = { query: () => ({ run: () => { existed = fs.existsSync(dest); throw new Error('disque plein'); } }) };
+  expect(() => vacuumPrivate(db as never, dest)).toThrow('disque plein');
+  expect(existed).toBe(false as never);
+  expect(process.umask()).toBe(before);
+});
+
+test('un fichier déjà là n’est ni rempli ni effacé', () => {
+  const dir = fs.mkdtempSync(join(tmpdir(), 'hush-mode-'));
+  dirs.push(dir);
+  const dest = join(dir, 'copie.db');
+  fs.writeFileSync(dest, 'à garder');
+  const db = openDb(join(dir, 'vault.db'), { create: true });
+  try {
+    expect(() => vacuumPrivate(db, dest)).toThrow();
+    expect(fs.readFileSync(dest, 'utf8')).toBe('à garder');
+  } finally {
+    db.close();
+  }
 });
