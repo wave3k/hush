@@ -202,7 +202,8 @@ export function getContext(home: string, name: string): ContextEntry | null {
  */
 export function newContextName(raw: string): string {
   const name = cleanName(raw, t('le nom du contexte'), 64);
-  if (name === 'local') throw new HushError(t('le nom « {name} » est déjà pris', { name }));
+  // « __proto__ », « constructor »… désigneraient une propriété de tout objet.
+  if (name === 'local' || name in Object.prototype) throw new HushError(t('le nom « {name} » est déjà pris', { name }));
   return name;
 }
 
@@ -238,7 +239,7 @@ export function renameContext(home: string, from: string, to: string): string {
 
   const name = cleanName(to, t('le nom du contexte'), 64);
   if (name === from) return name;
-  if (name === 'local' || config.vaults[name]) {
+  if (name === 'local' || name in Object.prototype || config.vaults[name]) {
     throw new HushError(t('le nom « {name} » est déjà pris', { name }));
   }
 
@@ -255,7 +256,7 @@ export function renameContext(home: string, from: string, to: string): string {
 
 export function setDefault(home: string, name: string): void {
   const config = loadConfig(home);
-  if (name !== 'local' && !config.vaults[name]) {
+  if (name !== 'local' && !Object.hasOwn(config.vaults, name)) {
     throw new HushError(t('contexte inconnu : {name}', { name }));
   }
   config.default = name;

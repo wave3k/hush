@@ -9,6 +9,11 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+### Fixed
+
+- A context can no longer be named `__proto__` or `constructor`: it was not saved,
+  and commands meant for the remote vault then ran on the local one.
+
 ## [0.3.3] — 2026-12-28
 
 Three security fixes for the secrets proposed by agents, added in 0.3.0, and for

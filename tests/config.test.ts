@@ -184,3 +184,13 @@ test('la TUI refuse un nom réservé avant d’envoyer le code d’appairage', a
   const pairing = new TuiClient(tempHome()).pair('local', 'local', 'code', 'empreinte');
   await expect(pairing).rejects.toThrow(/déjà pris/);
 });
+
+describe('nom de contexte réservé par le langage', () => {
+  test('« __proto__ » n’est jamais enregistré ni choisi', () => {
+    const home = tempHome();
+    const entry = { name: '__proto__', target: 'ssh://vps', clientId: 'c', label: 'l', fingerprint: 'f' };
+    expect(() => upsertContext(home, entry)).toThrow();
+    for (const name of ['__proto__', 'constructor', 'toString']) expect(() => setDefault(home, name)).toThrow();
+    expect(loadConfig(home).default).toBe('local');
+  });
+});
