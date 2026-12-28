@@ -24,7 +24,8 @@ import { COMMAND_MAX, formatCommand, REASON_MAX, statusLabel, type RequestStatus
 import { openFrom, sealTo } from './sealed.ts';
 import { safeLines, safeText } from './text.ts';
 import { wrap, wrapHard } from './tui/canvas.ts';
-import { syncTokenKeys } from './tokens.ts';
+import { verifyIntegrity } from './integrity.ts';
+import { maintainKeys, syncTokenKeys } from './tokens.ts';
 import { addItem, assertNotProvisional, findAnyItem, isItemType, ITEM_TYPES, type ItemType, type VaultContext } from './vault.ts';
 
 /** Plus long qu'une demande d'accès : une valeur captée ne s'obtient parfois qu'une fois. */
@@ -264,8 +265,14 @@ function pending(ctx: VaultContext, id: string): Proposal {
 
 /** Crée le secret proposé. À appeler dans une transaction (executeAdminOp). */
 export function acceptProposal(ctx: VaultContext, id: string, digest: string): Proposal {
+  // Comme toute écriture : ajouter un secret refait le sceau, qui blanchirait un
+  // fichier modifié hors de Hush, et les clés à renouveler le sont d'abord.
+  verifyIntegrity(ctx);
+  maintainKeys(ctx);
   const proposal = pending(ctx, id);
   if (proposal.digest !== digest) throw new HushError(t('la proposition a changé depuis sa lecture — relis-la avant d’accepter'));
+  // La ligne vient du fichier, que le sceau ne couvre pas.
+  if (!isItemType(proposal.type)) throw new HushError(t('type inconnu « {type} ». Valeurs : {v}', { type: safeText(proposal.type), v: ITEM_TYPES.join(', ') }));
   const item = addItem(ctx, {
     name: proposal.name,
     type: proposal.type,
@@ -276,6 +283,7 @@ export function acceptProposal(ctx: VaultContext, id: string, digest: string): P
     notes: proposal.notes,
   });
   syncTokenKeys(ctx, item.id, item.payload);
+  maintainKeys(ctx);
   return close(ctx, id, 'approved');
 }
 
@@ -294,7 +302,7 @@ export function proposalRows(proposal: Proposal): Array<{ label: string; text: s
   ];
   if (proposal.exists) rows.push({ label: '', text: t('ce nom est déjà pris (corbeille comprise) : impossible à ajouter'), tone: 'amber' });
   rows.push(
-    { label: t('Type'), text: `${proposal.type}${proposal.tags.map((tag) => ` #${safeText(tag)}`).join('')}`, tone: 'text' },
+    { label: t('Type'), text: `${safeText(proposal.type)}${proposal.tags.map((tag) => ` #${safeText(tag)}`).join('')}`, tone: 'text' },
     {
       label: t('Valeur'),
       text: proposal.command

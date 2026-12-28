@@ -472,6 +472,7 @@ export class TuiApp {
 
   /** Ouvre la plus ancienne demande en attente qui n'a pas été repoussée. */
   private async showNextRequest(force = false): Promise<void> {
+    if (force) this.client.touch();
     if (this.requestsPending) return;
     this.requestsPending = true;
     try {
@@ -505,6 +506,7 @@ export class TuiApp {
   private modalProposal(modal: Extract<Modal, { kind: 'proposal' }>, key: string): void {
     // Même règle que pour une demande d'accès : rien de ce qui était en train d'être tapé.
     if (key !== 'esc' && Date.now() - modal.openedAt < REQUEST_ARM_MS) return;
+    const hadError = modal.error !== undefined;
     modal.error = undefined;
     const { proposal } = modal;
     const decide = (action: () => Promise<void>, done: string): void => {
@@ -542,6 +544,11 @@ export class TuiApp {
         decide(() => this.client.rejectProposal(proposal.id), t('demande de {nom} refusée', { nom: proposal.requester }));
         return;
       case 'o':
+        if (!modal.seen) {
+          // L'erreur affichée prenait peut-être la rangée qui manquait : on redessine sans elle.
+          if (!hadError) modal.error = t('fiche incomplète à l’écran : agrandis le terminal ou passe par « hush review »');
+          return;
+        }
         if (proposal.exists) {
           modal.error = t('ce nom est déjà pris (corbeille comprise) : impossible à ajouter');
           return;

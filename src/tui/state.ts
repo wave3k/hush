@@ -171,8 +171,11 @@ export type Modal =
     }
   | { kind: 'recovery-key'; password: string; error?: string }
   | { kind: 'doctor'; password: string; report: DoctorReport | null; error?: string }
-  /** Secret proposé par un agent. `value` : sa valeur, une fois demandée. */
-  | { kind: 'proposal'; proposal: Proposal; value: string | null; openedAt: number; error?: string }
+  /**
+   * Secret proposé par un agent. `value` : sa valeur, une fois demandée.
+   * `seen` : la fiche a été affichée en entier au moins une fois ; sinon, elle ne s'accepte pas.
+   */
+  | { kind: 'proposal'; proposal: Proposal; value: string | null; openedAt: number; error?: string; seen?: boolean }
   /** Demande d'accès d'un agent, ouverte d'elle-même quand elle arrive. */
   | {
       kind: 'request';

@@ -194,6 +194,12 @@ export class TuiClient {
     this.reloadConfig();
   }
 
+  /** Un geste de l'utilisateur dont la requête, seule, passerait pour une relecture automatique. */
+  touch(): void {
+    this.expireRemotePassword();
+    this.lastActivity = Date.now();
+  }
+
   /** Oublie le mot de passe distant si l'inactivité a dépassé le délai. */
   private expireRemotePassword(): void {
     if (this.password === null || this.autoLockSeconds <= 0) return;
@@ -569,14 +575,14 @@ export class TuiClient {
     const entry = this.remoteEntry;
     if (!entry) throw new HushError(t('aucun contexte distant'));
 
-    // status et les demandes ne comptent pas comme activité : la TUI les
-    // interroge toute seule.
+    // status, les demandes et les propositions ne comptent pas comme activité :
+    // la TUI les interroge toute seule. Ouvertes à la main, voir touch().
     const name = (op as { op?: string }).op;
     if (name !== 'status') {
       // Expiré : la requête part sans mot de passe, le serveur répond
       // « mot de passe requis » et la TUI rouvre la modale de déverrouillage.
       this.expireRemotePassword();
-      if (name !== 'requests') this.lastActivity = Date.now();
+      if (name !== 'requests' && name !== 'proposals') this.lastActivity = Date.now();
     }
 
     const reply = await rpcTo(hostOf(entry.target), {

@@ -431,6 +431,7 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
         await client.lock();
         return;
       case 'refresh':
+        client.touch();
         await load(state.page);
         await poll();
         return;

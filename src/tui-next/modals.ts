@@ -114,6 +114,7 @@ export function drawModal(p: Painter, state: State, now: number, zones: Zone[] =
     if (!at.ready) return;
     const room = Math.max(1, at.h - 5);
     const shown = lines.length > room ? lines.slice(0, room - 1) : lines;
+    if (modal.value === null && shown.length === lines.length) modal.seen = true;
     shown.forEach((line, i) => {
       p.put(at.x + 2, at.y + 2 + i, line.label, 'dim', { bg: 'panel' });
       p.put(at.x + 2 + line.indent, at.y + 2 + i, line.text, line.tone, { bg: 'panel', max: at.w - 4 - line.indent });
