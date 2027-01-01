@@ -12,7 +12,8 @@ identifiers, so existing vaults keep opening.
 ### Fixed
 
 - A context can no longer be named `__proto__` or `constructor`: it was not saved,
-  and commands meant for the remote vault then ran on the local one.
+  and commands meant for the remote vault then ran on the local one. With such a name already in `config.toml`, commands
+  now stop with an error: `hush use local` repairs it.
 
 ## [0.3.3] — 2026-12-28
 

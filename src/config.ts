@@ -54,9 +54,12 @@ export interface Config {
   preferences: Preferences;
 }
 
+/** Sans prototype : « constructor » ou « __proto__ » n'y désignent rien tant que personne ne les a enregistrés. */
+const emptyVaults = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
+
 export const emptyConfig = (): Config => ({
   default: 'local',
-  vaults: {},
+  vaults: emptyVaults(),
   preferences: { ...DEFAULT_PREFERENCES },
 });
 
@@ -78,7 +81,7 @@ export function loadConfig(home: string): Config {
     throw new HushError(t('config illisible ({path}) : {v}', { path, v: (error as Error).message }));
   }
 
-  const vaults: Record<string, ContextEntry> = {};
+  const vaults = emptyVaults<ContextEntry>();
   const table = (parsed.vaults ?? {}) as Record<string, Record<string, unknown>>;
 
   for (const [rawName, value] of Object.entries(table)) {
@@ -157,7 +160,7 @@ export function savePreferences(home: string, changes: Partial<Preferences>): vo
 export function saveConfig(home: string, config: Config): void {
   ensureHome(home);
 
-  const vaults: Record<string, unknown> = {};
+  const vaults = emptyVaults<unknown>();
   for (const [name, entry] of Object.entries(config.vaults)) {
     vaults[name] = {
       target: entry.target,
@@ -244,7 +247,7 @@ export function renameContext(home: string, from: string, to: string): string {
   }
 
   // L'ordre de la liste ne bouge pas : on reconstruit la table en place.
-  const vaults: Record<string, ContextEntry> = {};
+  const vaults = emptyVaults<ContextEntry>();
   for (const [key, value] of Object.entries(config.vaults)) {
     vaults[key === from ? name : key] = key === from ? { ...entry, name } : value;
   }
