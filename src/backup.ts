@@ -96,6 +96,8 @@ function freeName(base: string): string {
   return name;
 }
 
+const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+
 /** Copie par blocs : un gros coffre ne tient pas forcément en mémoire. */
 function copyInto(source: string, dest: number): void {
   const from = openSync(source, 'r');
@@ -127,11 +129,18 @@ export function vacuumPrivate(db: Database, dest: string): void {
   try {
     const copy = join(dir, 'vault.db');
     db.query('VACUUM INTO ?').run(copy);
+    // Sous Windows, `wx` suit un lien pendant : on regarde juste avant, puis de
+    // nouveau une fois ouvert, pour ne jamais écrire le coffre à travers un lien.
+    if (isLink(dest)) throw taken();
     let fd: number;
     try {
       fd = openSync(dest, 'wx', 0o600);
     } catch (error) {
       throw (error as NodeJS.ErrnoException).code === 'EEXIST' ? taken() : error;
+    }
+    if (isLink(dest)) {
+      closeSync(fd);
+      throw taken();
     }
     try {
       copyInto(copy, fd);
