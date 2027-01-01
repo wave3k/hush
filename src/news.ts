@@ -26,6 +26,14 @@ export interface News {
  */
 export const NOTES: Array<{ version: string; lines: Array<() => string> }> = [
   {
+    version: '0.3.4',
+    lines: [
+      () => t('Correctifs de sécurité : sceau du coffre, jetons, sauvegardes et journal. Le détail est dans le changelog.'),
+      () => t('« hush approve --yes » exige --digest, l’empreinte affichée par « hush pending ».'),
+      () => t('Coffre partagé entre plusieurs machines : mets-les toutes à jour. Une version plus ancienne le dirait modifié hors de Hush.'),
+    ],
+  },
+  {
     version: '0.3.3',
     lines: [
       () => t('Un secret proposé par un agent ne s’accepte que si sa fiche a été affichée en entier.'),

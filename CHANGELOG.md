@@ -9,6 +9,73 @@ identifiers, so existing vaults keep opening.
 
 ## [Unreleased]
 
+## [0.3.4] — 2027-01-01
+
+Security fixes, most of them against a program of your account that writes to the
+vault file. After upgrading, run `hush lock` so that the new session daemon takes over,
+and upgrade every machine that opens the same vault: once this version has opened it,
+older ones report it as modified outside Hush.
+
+### Upgrade notes
+
+- `hush approve --yes` now requires `--digest`, shown by `hush pending`. Scripts that
+  approve without reading must be updated.
+- From a shell session, changing the auto-lock delay, revealing a proposed secret and
+  `hush audit export` or `prune` ask for the master password. Scripts need
+  `HUSH_PASSWORD`.
+- An empty vault that was never taken over counts as provisional: it asks for a password
+  and gives a new recovery key. Its marker may have been erased before this version.
+- A quota token already rotated with an older version may hold secrets added after it was
+  created, and nothing in the vault tells which. Revoke it and create a new one.
+
+### Security
+
+- The integrity seal (v6) also covers the audit public key, the audit-log anchor, the
+  provisional marker, the recovery envelope and the answers to access requests. Each
+  could be rewritten in the vault file while `hush doctor` still reported ok: to read
+  new requests, hide deleted log entries, keep the installer's master key, break the 24
+  recovery words, or put a denied request back to pending. A public key replaced before
+  the upgrade is put back from the authenticated private key.
+- While the session daemon is unlocked, `unlock` and owner checks require a password that
+  opens the same master key. Replacing its envelope in the file used to give a session
+  that can grant access.
+- Revoking or expiring a token renews the keys of everything its scope covers, trash
+  included, even if its key list was erased or the vault file modified outside Hush. The
+  modification is still reported.
+- Rotating a quota token no longer gives it the secrets added after it was created. A
+  token from before 0.2.4 whose use count was missing stays refused, even if a count is
+  written into the file later.
+- Taking over a provisional vault removes the SQLite triggers, views and tables its
+  installer may have left.
+- `hush backup` and `hush audit export`, `prune` and `retention` refuse a vault modified
+  outside Hush. They used to authenticate or delete log entries first.
+- A forced recovery with a new recovery key, a denied request or an expired one no longer
+  reseals a vault modified outside Hush.
+- A backup, and the copy `hush restore-backup` keeps of the vault it replaces, no longer
+  follow a symbolic link placed at their destination.
+- `hush restore-backup` warns about the paired devices in the backup, which may have been
+  unpaired since.
+- On Linux, a command run by `hush exec` or `hush_exec` can no longer read the password,
+  session or token of `hush` itself through `/proc`.
+- `hush_add_secret` no longer returns the error output of a command that failed: it could
+  contain the secret.
+- A shell session can no longer turn auto-lock off, and wrong passwords no longer
+  postpone it.
+- A shell session can no longer reveal a proposed secret, nor export or prune the audit
+  log, without the master password.
+- `hush_exec` is off by default when only `SSH_TTY` tells that the session is over SSH.
+- `hush get` refuses to print a value with a lone carriage return to a terminal: it could
+  overwrite what the line shows. `--copy` and redirected output still work.
+- The item name asked for with a token is shortened and cleaned before it enters the
+  audit log.
+- The new interface (`HUSH_TUI=next`) forgets new recovery words when the vault locks
+  before you confirmed writing them down. The next unlock says so.
+
+### Fixed
+
+- A remote vault named after a built-in JavaScript property, such as `constructor`, is an
+  unknown context instead of an unexpected error.
+
 ## [0.3.3] — 2026-12-28
 
 Three security fixes for the secrets proposed by agents, added in 0.3.0, and for
