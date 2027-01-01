@@ -208,11 +208,14 @@ export const isProvisional = (db: Database): boolean => getMetaText(db, PROVISIO
  * Avant la v6, le sceau ne couvrait pas ce marqueur : s'il manque, rien ne dit s'il
  * a été effacé. Un coffre provisoire n'a jamais de secret, et sa reprise laisse un
  * `vault.key_id` : un coffre vide et jamais repris est donc traité comme provisoire.
- * Au pire, un coffre vide redemande un mot de passe et une clé de secours.
+ * Un jeton, lui, ne se crée que sur un coffre qui a son propriétaire. Un appareil
+ * appairé ne prouve rien : l'appairage est permis sur un coffre provisoire.
+ * Au pire, un coffre vide redemande un mot de passe et une clé de secours, et ses
+ * appareils sont à appairer de nouveau.
  */
 function restoreProvisional(db: Database): void {
   if (integrityVersion(db) >= 6 || isProvisional(db) || vaultKeyId(db) !== '') return;
-  if (db.query('SELECT 1 FROM items UNION ALL SELECT 1 FROM item_versions LIMIT 1').get()) return;
+  if (db.query('SELECT 1 FROM items UNION ALL SELECT 1 FROM item_versions UNION ALL SELECT 1 FROM tokens LIMIT 1').get()) return;
   setMeta(db, PROVISIONAL_KEY, '1');
 }
 

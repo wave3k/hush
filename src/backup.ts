@@ -10,12 +10,12 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
-  readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
   unlinkSync,
-  writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -96,6 +96,19 @@ function freeName(base: string): string {
   return name;
 }
 
+/** Copie par blocs : un gros coffre ne tient pas forcément en mémoire. */
+function copyInto(source: string, dest: number): void {
+  const from = openSync(source, 'r');
+  try {
+    const block = Buffer.allocUnsafe(1024 * 1024);
+    for (let size = readSync(from, block); size > 0; size = readSync(from, block)) {
+      for (let done = 0; done < size; ) done += writeSync(dest, block, done, size - done);
+    }
+  } finally {
+    closeSync(from);
+  }
+}
+
 export const defaultBackupPath = (home: string): string => join(home, 'backups', `hush-${stamp()}.db`);
 
 /**
@@ -121,7 +134,7 @@ export function vacuumPrivate(db: Database, dest: string): void {
       throw (error as NodeJS.ErrnoException).code === 'EEXIST' ? taken() : error;
     }
     try {
-      writeFileSync(fd, readFileSync(copy));
+      copyInto(copy, fd);
       fsyncSync(fd);
     } catch (error) {
       rmSync(dest, { force: true });

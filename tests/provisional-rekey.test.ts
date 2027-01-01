@@ -24,6 +24,7 @@ import {
   unlockVault,
   unlockWithRecovery,
 } from '../src/vault.ts';
+import { createToken } from '../src/tokens.ts';
 import { removeDir } from './support/rm.ts';
 
 const PROVISIONAL = 'simple';
@@ -183,6 +184,20 @@ describe('coffre provisoire repris par son propriétaire', () => {
     await initVault(db, path, OWNER);
     const ctx = await unlockVault(db, path, OWNER);
     addItem(ctx, { name: 'a', type: 'note', value: 'v', tags: [] });
+    sealIntegrityAt(ctx, 5);
+    await unlockVault(db, path, OWNER);
+    expect(isProvisional(db)).toBe(false);
+    db.close();
+  });
+
+  test('un coffre vide qui a déjà des jetons n’est pas dit provisoire à la mise à niveau', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hush-rekey-'));
+    dirs.push(dir);
+    const path = join(dir, 'vault.db');
+    const db = openDb(path, { create: true });
+    await initVault(db, path, OWNER);
+    const ctx = await unlockVault(db, path, OWNER);
+    createToken(ctx, { name: 'ci', items: [], tags: ['ci'], types: [], ttlSeconds: 3600, uses: null });
     sealIntegrityAt(ctx, 5);
     await unlockVault(db, path, OWNER);
     expect(isProvisional(db)).toBe(false);

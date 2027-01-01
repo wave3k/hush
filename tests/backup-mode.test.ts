@@ -68,3 +68,14 @@ test('un fichier déjà là n’est ni rempli ni effacé', () => {
     db.close();
   }
 });
+
+test('une copie de plusieurs blocs est complète', () => {
+  const dir = fs.mkdtempSync(join(tmpdir(), 'hush-mode-'));
+  dirs.push(dir);
+  const dest = join(dir, 'copie.db');
+  // Plus d'un bloc, et pas un multiple de sa taille.
+  const content = Buffer.alloc(2 * 1024 * 1024 + 12_345, 'motif de sauvegarde ');
+  const db = { query: () => ({ run: (copy: string) => fs.writeFileSync(copy, content) }) };
+  vacuumPrivate(db as never, dest);
+  expect(fs.readFileSync(dest).equals(content)).toBe(true);
+});
