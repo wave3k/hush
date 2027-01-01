@@ -36,8 +36,9 @@ import {
   type VaultMeta,
 } from './db.ts';
 import { entropyToMnemonic } from './mnemonic.ts';
-import { sealIntegrity, upgradeIntegrity, verifyIntegrity } from './integrity.ts';
-import { appendAudit, auditQuietly, ensureAuditKey, readAudit, type AuditActor } from './audit.ts';
+import { timingSafeEqual } from 'node:crypto';
+import { resealing, sealIntegrity, sealVersion as integrityVersion, upgradeIntegrity, verifyIntegrity } from './integrity.ts';
+import { appendAudit, auditQuietly, ensureAuditKey, readAudit, restoreAuditPublicKey, type AuditActor } from './audit.ts';
 import type { KdfParams } from './crypto.ts';
 import { AuthError, HushError } from './errors.ts';
 import { checkLength, cleanItemName, cleanName, cleanTags, LIMITS, nameKey } from './limits.ts';
@@ -203,6 +204,18 @@ const PROVISIONAL_KEY = 'vault.provisional';
 
 export const isProvisional = (db: Database): boolean => getMetaText(db, PROVISIONAL_KEY) === '1';
 
+/**
+ * Avant la v6, le sceau ne couvrait pas ce marqueur : s'il manque, rien ne dit s'il
+ * a été effacé. Un coffre provisoire n'a jamais de secret, et sa reprise laisse un
+ * `vault.key_id` : un coffre vide et jamais repris est donc traité comme provisoire.
+ * Au pire, un coffre vide redemande un mot de passe et une clé de secours.
+ */
+function restoreProvisional(db: Database): void {
+  if (integrityVersion(db) >= 6 || isProvisional(db) || vaultKeyId(db) !== '') return;
+  if (db.query('SELECT 1 FROM items UNION ALL SELECT 1 FROM item_versions LIMIT 1').get()) return;
+  setMeta(db, PROVISIONAL_KEY, '1');
+}
+
 export function assertNotProvisional(db: Database): void {
   if (isProvisional(db)) {
     throw new HushError(
@@ -266,6 +279,8 @@ function readMetaOrNull(db: Database): VaultMeta | null {
   }
 }
 
+const sameKey = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && timingSafeEqual(a, b);
+
 /**
  * `actor` : qui présente le mot de passe, pour le journal d'audit. Un échec y
  * est consigné ; le succès, lui, l'est par l'opération qui suit.
@@ -281,6 +296,8 @@ export async function unlockVault(
   actor: AuditActor = { kind: 'local' },
   /** Dossier dont le limiteur compte l'essai : pas celui d'une copie temporaire. */
   home = dirname(path),
+  /** VMK déjà en main : une enveloppe qui en ouvre une autre est un échec, constaté avant toute écriture. */
+  held?: Uint8Array,
 ): Promise<VaultContext> {
   const release = await takeUnlockTurn(home);
   let meta: VaultMeta;
@@ -290,6 +307,13 @@ export async function unlockVault(
     meta = readMeta(db);
     const aad = masterAad(meta.wrapVersion, meta.kdf, meta.kdfSalt);
     opened = await openWithPassword(password, meta.kdfSalt, meta.kdf, meta.wrapMaster, aad);
+    // Enveloppe remplacée dans le fichier : la suite migrerait et rescellerait
+    // le coffre sous la clé de quelqu'un d'autre.
+    if (opened && held && !sameKey(opened.plaintext, held)) {
+      opened.plaintext.fill(0);
+      opened.kek.fill(0);
+      opened = null;
+    }
     // Une copie ouverte avec un ancien mot de passe n'efface pas les échecs
     // comptés contre le coffre : seul le coffre lui-même le fait.
     if (!opened) registerUnlockFailure(home);
@@ -333,7 +357,17 @@ export async function unlockVault(
  */
 async function upgradeSeal(ctx: VaultContext): Promise<void> {
   const { backfillTokenAuth } = await import('./tokens.ts');
-  atomic(ctx.db, () => upgradeIntegrity(ctx, () => backfillTokenAuth(ctx)));
+  atomic(ctx.db, () => {
+    let replaced = false;
+    upgradeIntegrity(ctx, () => {
+      backfillTokenAuth(ctx);
+      restoreProvisional(ctx.db);
+      replaced = restoreAuditPublicKey(ctx);
+    });
+    if (replaced) {
+      appendAudit(ctx.db, { actor: { kind: 'local' }, action: 'audit.key', outcome: 'error', detail: t('la clé publique d\'audit a été remplacée') }, ctx);
+    }
+  });
 }
 
 /** Contextes ouverts par « recover --force » : un coffre altéré, accepté tel quel. */
@@ -733,7 +767,9 @@ async function rekeyProvisionalVault(ctx: VaultContext, newPassword: string): Pr
 
     // Le journal de l'installation est relu avec l'ancienne clé puis réécrit.
     const history = readAudit(ctx, { limit: 0 });
-    // Rien de ce que l'installateur a pu préparer ne survit.
+    // Rien de ce que l'installateur a pu préparer ne survit : lignes, et aussi
+    // triggers / vues / tables hors schéma (sqlite_master n'est pas au sceau).
+    dropInstallerSchema(ctx.db);
     for (const table of ['audit', 'tokens', 'token_keys', 'requests', 'proposals', 'pairing_codes', 'pending_rotations', 'clients']) {
       ctx.db.query(`DELETE FROM ${table}`).run();
     }
@@ -767,15 +803,58 @@ async function rekeyProvisionalVault(ctx: VaultContext, newPassword: string): Pr
   return words;
 }
 
+const HUSH_TABLES = new Set([
+  'meta',
+  'items',
+  'item_versions',
+  'pending_rotations',
+  'clients',
+  'pairing_codes',
+  'tokens',
+  'token_keys',
+  'audit',
+  'requests',
+  'proposals',
+]);
+
+const HUSH_INDEXES = new Set(['items_updated']);
+
+function quoteIdent(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`;
+}
+
+/**
+ * Triggers, vues et tables que l'installateur a pu poser avec le mot de passe provisoire.
+ * Pas de filtre par LIKE 'sqlite_%' : « _ » y vaut n'importe quel caractère. Et SQLite
+ * ne crée lui-même ni trigger ni vue : tous partent, quel que soit leur nom.
+ */
+function dropInstallerSchema(db: Database): void {
+  const rows = db.query('SELECT type, name, sql FROM sqlite_master').all() as Array<{ type: string; name: string; sql: string | null }>;
+  const internal = (name: string): boolean => name.toLowerCase().startsWith('sqlite_');
+  const drop = (type: string, name: string): void => void db.exec(`DROP ${type} IF EXISTS ${quoteIdent(name)}`);
+  // Les triggers d'abord : ils ne doivent pas s'exécuter pendant le ménage.
+  for (const row of rows) if (row.type === 'trigger') drop('TRIGGER', row.name);
+  for (const row of rows) if (row.type === 'view') drop('VIEW', row.name);
+  for (const row of rows) {
+    if (row.type === 'table' && !HUSH_TABLES.has(row.name) && !internal(row.name)) drop('TABLE', row.name);
+    // Sans `sql` : l'index automatique d'une clé, qui suit sa table.
+    else if (row.type === 'index' && row.sql !== null && !HUSH_INDEXES.has(row.name)) drop('INDEX', row.name);
+  }
+}
+
 /** Nouvelle clé de secours : les 24 anciens mots n'ouvrent plus rien. */
 export function rotateRecoveryKey(ctx: VaultContext): string[] {
   if (!recoveryForced.has(ctx)) verifyIntegrity(ctx);
   const entropy = randomBytesN(32);
   const words = entropyToMnemonic(entropy);
-  atomic(ctx.db, () => {
-    setMeta(ctx.db, 'wrap.recovery', seal(recoveryKek(entropy), ctx.vmk, AAD.vmk));
-    appendAudit(ctx.db, { actor: { kind: 'local' }, action: 'recovery-key', outcome: 'ok' }, ctx);
-  });
+  // Après « recover --force », le coffre peut être altéré : il doit le rester aux
+  // yeux de « doctor », jusqu'à un « --reseal » explicite.
+  atomic(ctx.db, () =>
+    resealing(ctx, () => {
+      setMeta(ctx.db, 'wrap.recovery', seal(recoveryKek(entropy), ctx.vmk, AAD.vmk));
+      appendAudit(ctx.db, { actor: { kind: 'local' }, action: 'recovery-key', outcome: 'ok' }, ctx);
+    }),
+  );
   entropy.fill(0);
   return words;
 }

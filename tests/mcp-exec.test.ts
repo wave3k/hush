@@ -190,6 +190,8 @@ describe('hush_exec', () => {
 
   test('par SSH, désactivé tant que l’humain ne l’a pas voulu', async () => {
     const { home, token } = await setup();
+    expect(execAllowed({ SSH_TTY: '/dev/pts/1' }).enabled).toBe(false);
+    expect(execAllowed({ SSH_TTY: '/dev/pts/1' }).reason).toContain('HUSH_MCP_EXEC=1');
     process.env.SSH_CONNECTION = '1.2.3.4 5555 5.6.7.8 22';
     expect(execAllowed().enabled).toBe(false);
 

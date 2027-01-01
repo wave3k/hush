@@ -25,7 +25,10 @@ from modifying the rows of the file.
 - **Items and their history**: integrity seal; any modification made outside Hush
   blocks operations until `hush doctor`.
 - **The anchored log**: modifying, deleting or reordering an anchored entry is
-  detectable; so is erasing the audit key.
+  detectable; so is erasing the audit key. Since 0.3.4 the seal also covers the anchor,
+  the audit public key, the recovery envelope, the provisional marker and the answers to
+  access requests. Putting back an older anchor together with the seal that matched it
+  stays possible as long as nothing sealed has changed since.
 - **Secrets sent to the trash**: `rm` removes their keys from every token and
   renews the content key.
 
@@ -68,8 +71,9 @@ removes every secret without a password, until `hush lock` or auto-lock. So do
 not start an agent from an unlocked shell. `hush mcp` warns when it finds the
 variable in its environment.
 
-Such a session cannot create or rotate a token, nor approve an access request,
-without the master password: an agent cannot turn it into an access that survives
+Such a session cannot create or rotate a token, approve an access request, reveal or
+accept a proposed secret, export or prune the audit log, nor change the auto-lock
+delay, without the master password: an agent cannot turn it into an access that survives
 the lock by approving itself. This does not take back what it can already read.
 
 ### What approving a request gives

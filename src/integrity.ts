@@ -54,7 +54,7 @@ const VERSION_KEY = 'integrity.v';
  * `scope_enc` et écrire des tags en clair laissait l'étiquette valide et le
  * jeton recevait les clés de tous les secrets ajoutés ensuite sous ces tags.
  */
-export const INTEGRITY_VERSION = 5;
+export const INTEGRITY_VERSION = 6;
 
 /**
  * v5 : les rotations en attente. Après une révocation, les clés de contenu des
@@ -66,6 +66,17 @@ export const INTEGRITY_VERSION = 5;
  * rescelle dans la foulée.
  */
 const ROTATION_KEY = 'integrity.rot';
+
+/**
+ * v6 : cinq choses qui se réécrivaient dans le fichier sans que rien ne le voie.
+ * - la clé publique d'audit : propositions et demandes partaient vers l'attaquant ;
+ * - l'ancre du journal : en remettre une ancienne cachait les entrées effacées ;
+ * - le marqueur provisoire : sans lui, « passwd » gardait la clé de l'installateur ;
+ * - l'enveloppe de récupération : les 24 mots n'ouvraient plus rien ;
+ * - les réponses aux demandes, ci-dessous : un refus redevenait « en attente ». La
+ *   table, elle, reste hors du sceau, pour qu'un agent y dépose sans VMK.
+ */
+const REQUEST_KEY = 'integrity.req';
 
 export const sealVersion = (db: Database): number => Number(getMetaText(db, VERSION_KEY) ?? '1');
 
@@ -87,6 +98,17 @@ function stateDigest(db: Database, version: number): Buffer {
   }
 
   if (version >= 5) hash.update(`R\0${getMetaText(db, ROTATION_KEY) ?? ''}\n`);
+  if (version >= 6) {
+    const blob = (key: string): string => {
+      const row = db.query('SELECT value FROM meta WHERE key = ?').get(key) as { value: Uint8Array } | null;
+      return sha(row ? new Uint8Array(row.value) : null);
+    };
+    hash.update(`U\0${blob('audit.pub')}\n`);
+    hash.update(`N\0${getMetaText(db, 'audit.anchor.seq') ?? ''}\0${getMetaText(db, 'audit.anchor') ?? ''}\n`);
+    hash.update(`P\0${getMetaText(db, 'vault.provisional') ?? ''}\n`);
+    hash.update(`C\0${blob('wrap.recovery')}\n`);
+    hash.update(`Q\0${getMetaText(db, REQUEST_KEY) ?? ''}\n`);
+  }
 
   const items = db
     .query('SELECT id, created_at, updated_at, deleted_at, payload, key_wrap FROM items ORDER BY id')
@@ -130,7 +152,18 @@ export function sealIntegrityAt(ctx: IntegrityCtx, version: number): void {
     const rows = ctx.db.query('SELECT item_id FROM pending_rotations ORDER BY item_id').all() as Array<{ item_id: string }>;
     setMeta(ctx.db, ROTATION_KEY, rows.map((row) => row.item_id).join(','));
   }
+  if (version >= 6) setMeta(ctx.db, REQUEST_KEY, requestDecisions(ctx.db));
   setMeta(ctx.db, MAC_KEY, computeMac(ctx, version).toString('hex'));
+}
+
+/** Demandes déjà closes, dans un ordre stable. Les pending ne sont pas listées : un agent les dépose sans VMK. */
+function requestDecisions(db: Database): string {
+  const rows = db
+    .query(
+      "SELECT id, status, COALESCE(decided_at, 0) AS decided_at FROM requests WHERE status != 'pending' ORDER BY id",
+    )
+    .all() as Array<{ id: string; status: string; decided_at: number }>;
+  return rows.map((row) => `${row.id}:${row.status}:${row.decided_at}`).join(',');
 }
 
 /**
@@ -154,7 +187,38 @@ export function checkIntegrity(ctx: IntegrityCtx): IntegrityState {
   const version = sealVersion(ctx.db);
   const actual = computeMac(ctx, version);
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return 'altéré';
-  return version >= 5 && rotationsDropped(ctx.db) ? 'altéré' : 'ok';
+  if (version >= 5 && rotationsDropped(ctx.db)) return 'altéré';
+  if (version >= 6 && revivedRequests(ctx.db).size > 0) return 'altéré';
+  return 'ok';
+}
+
+/**
+ * Les demandes scellées comme closes dont la ligne dit autre chose : remises en
+ * attente, ou changées de réponse, hors de Hush. Une ligne effacée n'est pas une
+ * réouverture : sans ligne, rien ne peut être accordé.
+ */
+export function revivedRequests(db: Database): Set<string> {
+  const revived = new Set<string>();
+  const sealed = (getMetaText(db, REQUEST_KEY) ?? '').split(',').filter(Boolean);
+  if (sealed.length === 0) return revived;
+  const rows = db.query('SELECT id, status FROM requests').all() as Array<{ id: string; status: string }>;
+  const now = new Map(rows.map((row) => [row.id, row.status]));
+  for (const part of sealed) {
+    const [id, status] = part.split(':') as [string, string];
+    if (now.has(id) && now.get(id) !== status) revived.add(id);
+  }
+  return revived;
+}
+
+/**
+ * Écrit un changement couvert par le sceau, et ne rescelle que si le coffre était
+ * intact avant. Sceller sans regarder validerait un fichier modifié hors de Hush.
+ */
+export function resealing<T>(ctx: IntegrityCtx, write: () => T): T {
+  const intact = checkIntegrity(ctx) === 'ok';
+  const result = write();
+  if (intact) sealIntegrity(ctx);
+  return result;
 }
 
 /** Une rotation scellée a disparu alors que son item existe encore. */
@@ -165,6 +229,23 @@ function rotationsDropped(db: Database): boolean {
   );
   const exists = db.query('SELECT 1 FROM items WHERE id = ?');
   return sealed.some((id) => !pending.has(id) && exists.get(id) !== null);
+}
+
+/**
+ * Écrit dans un coffre déjà altéré sans cautionner l'altération : le sceau
+ * d'avant est remis tel quel, donc « doctor » la signale toujours. Il ne peut
+ * pas redevenir valide de lui-même, puisque l'état qu'il couvrait a changé.
+ */
+export function keepingSealBroken<T>(ctx: IntegrityCtx, write: () => T): T {
+  const keys = [MAC_KEY, VERSION_KEY, ROTATION_KEY, REQUEST_KEY];
+  const before = keys.map((key) => (ctx.db.query('SELECT value FROM meta WHERE key = ?').get(key) as { value: Uint8Array } | null)?.value ?? null);
+  const result = write();
+  keys.forEach((key, index) => {
+    const value = before[index];
+    if (value) ctx.db.query('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(key, value);
+    else ctx.db.query('DELETE FROM meta WHERE key = ?').run(key);
+  });
+  return result;
 }
 
 /** Début du sceau actuel, pour le journal : sert à voir ce qu'un re-scellement a remplacé. */

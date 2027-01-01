@@ -38,10 +38,10 @@ async function setup(): Promise<{ home: string; token: string }> {
   return { home, token };
 }
 
-function hush(home: string, token: string, args: string[]) {
+function hush(home: string, token: string, args: string[], env: Record<string, string> = {}) {
   const proc = Bun.spawnSync(['bun', 'run', 'src/main.ts', '--home', home, ...args], {
     cwd: ROOT,
-    env: { ...process.env, HUSH_TOKEN: token, HUSH_PASSWORD: '', HUSH_SESSION: '' },
+    env: { ...process.env, HUSH_TOKEN: token, HUSH_PASSWORD: '', HUSH_SESSION: '', ...env },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -98,6 +98,30 @@ describe('hush exec', () => {
     proc.kill('SIGTERM');
     expect(await proc.exited).toBe(143);
   }, 20_000);
+
+  // root lit tout : rien à vérifier sous ce compte.
+  test.skipIf(process.platform !== 'linux' || process.getuid?.() === 0)('la commande ne lit pas l’environnement de hush, même en remontant ses parents', async () => {
+    const { home, token } = await setup();
+    const walk = [
+      'pid=$$; found=CLEAN',
+      'while [ "$pid" -gt 1 ]; do',
+      '  if tr "\\0" "\\n" < /proc/$pid/environ 2>/dev/null | grep -q should-not-leak; then found=LEAK; fi',
+      '  pid=$(sed -n "s/^PPid:[[:space:]]*//p" /proc/$pid/status)',
+      'done',
+      'echo $found',
+    ].join('\n');
+    const run = hush(home, token, ['exec', '--item', 'gh-github', '--', 'sh', '-c', walk], { HUSH_PASSWORD: 'should-not-leak' });
+    expect(run.code).toBe(0);
+    expect(run.out.trim()).toBe('CLEAN');
+  });
+
+  test.skipIf(process.platform !== 'linux')('la commande reste dans la session du terminal', async () => {
+    const { home, token } = await setup();
+    // Dans sa propre session, Ctrl+C et les questions posées au terminal ne l'atteindraient plus.
+    const session = (stat: string): string => stat.slice(stat.lastIndexOf(')') + 2).split(' ')[3]!;
+    const run = hush(home, token, ['exec', '--item', 'gh-github', '--', 'cat', '/proc/self/stat']);
+    expect(session(run.out)).toBe(session(await Bun.file('/proc/self/stat').text()));
+  });
 
   test('noms de variables et environnement du fils', () => {
     expect(defaultEnvName('gh-github')).toBe('GH_GITHUB');

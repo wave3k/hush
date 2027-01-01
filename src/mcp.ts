@@ -3,7 +3,7 @@ import { t } from './i18n.ts';
 import { StringDecoder } from 'node:string_decoder';
 import { envVar } from './env.ts';
 import { HushError } from './errors.ts';
-import { checkEnvName, defaultEnvName, redactSecret, runCaptured } from './exec.ts';
+import { checkEnvName, defaultEnvName, runCaptured } from './exec.ts';
 import type { ItemFull, ItemSummary } from './ops.ts';
 import { LocalBackend, type McpBackend } from './mcpBackend.ts';
 import {
@@ -57,7 +57,7 @@ export function execAllowed(env: NodeJS.ProcessEnv = process.env): { enabled: bo
   const flag = envVar('MCP_EXEC', env);
   if (flag === '0') return { enabled: false, reason: 'HUSH_MCP_EXEC=0' };
   if (flag === '1') return { enabled: true, reason: 'HUSH_MCP_EXEC=1' };
-  if (env.SSH_CONNECTION || env.SSH_CLIENT) {
+  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) {
     return { enabled: false, reason: t('session SSH : HUSH_MCP_EXEC=1 pour l’activer') };
   }
   return { enabled: true, reason: t('serveur local') };
@@ -711,11 +711,9 @@ async function captureValue(command: string[], timeoutMs: number): Promise<{ val
             ? t('la sortie n’est pas du texte')
             : null;
   if (failed === null) return { value };
-  const stderr = redactSecret(run.stderr, value).text.trim().slice(0, 2000);
-  return text(
-    [t('Rien n’a été proposé : {reason}. Sa sortie standard n’est pas montrée.', { reason: failed }), stderr].filter(Boolean).join('\n'),
-    true,
-  );
+  // Never return stdout or stderr: a generator that failed after printing the
+  // secret on stderr would leak it (redacting only against stdout is not enough).
+  return text(t('Rien n’a été proposé : {reason}. Ce que la commande a affiché n’est pas montré, erreurs comprises : il peut contenir le secret.', { reason: failed }), true);
 }
 
 function clampWait(value: unknown, fallback: number): number {

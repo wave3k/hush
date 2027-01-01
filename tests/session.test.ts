@@ -3,12 +3,16 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDb } from '../src/db.ts';
-import { initVault } from '../src/vault.ts';
+import { getMeta, getMetaText, openDb, readMeta, setMeta } from '../src/db.ts';
+import { AAD, deriveKek, randomBytesN, seal } from '../src/crypto.ts';
+import { initVault, masterAad, unlockVault } from '../src/vault.ts';
 import { ensureBroker } from '../src/broker/spawn.ts';
 import { call, tryCall } from '../src/broker/client.ts';
+import { GRANT_OPS } from '../src/broker/protocol.ts';
 import { loadConfig } from '../src/config.ts';
 import { TuiClient } from '../src/tui/client.ts';
+import { createProposal } from '../src/proposals.ts';
+import { generateKeyPair } from '../src/sealed.ts';
 import type { ItemFull, ItemSummary, StatusPayload } from '../src/broker/protocol.ts';
 import { removeDir } from './support/rm.ts';
 
@@ -67,6 +71,41 @@ describe('session', () => {
     const after = await call<StatusPayload>(home, { op: 'status' });
     expect(after.unlocked).toBe(false);
     expect(after.items).toBeNull();
+  });
+
+  test('une session de shell ne révèle pas une proposition ni ne purge le journal', async () => {
+    expect(GRANT_OPS.has('proposal.reveal')).toBe(true);
+    expect(GRANT_OPS.has('audit.export')).toBe(true);
+    expect(GRANT_OPS.has('audit.prune')).toBe(true);
+
+    const home = await tempVault();
+    const path = join(home, 'vault.db');
+    const db = openDb(path);
+    const ctx = await unlockVault(db, path, PASSWORD);
+    const { publicRaw } = generateKeyPair();
+    const id = createProposal(
+      db,
+      { name: 'pending', type: 'api_token', tags: [], reason: 'r', requester: 'agent' },
+      'TOP-SECRET-PENDING-VALUE',
+      publicRaw,
+    );
+    ctx.vmk.fill(0);
+    db.close();
+
+    await ensureBroker(home);
+    const shell = await call<StatusPayload>(home, { op: 'unlock', password: PASSWORD });
+    const session = shell.session!;
+    await expect(call(home, { session, op: 'proposal.reveal', id })).rejects.toThrow(/mot de passe maître/);
+    await expect(
+      call(home, { session, op: 'audit.export', keepDays: 1, dest: join(home, 'archive.json') }),
+    ).rejects.toThrow(/mot de passe maître/);
+    await expect(
+      call(home, { session, op: 'audit.prune', keepDays: 1, archive: join(home, 'archive.json') }),
+    ).rejects.toThrow(/mot de passe maître/);
+
+    const tui = await call<StatusPayload>(home, { op: 'unlock', password: PASSWORD, grant: true });
+    const revealed = await call<{ value: string }>(home, { session: tui.session, op: 'proposal.reveal', id });
+    expect(revealed.value).toBe('TOP-SECRET-PENDING-VALUE');
   });
 
   test('les opérations refusent un coffre verrouillé', async () => {
@@ -133,7 +172,7 @@ describe('session', () => {
   test('auto-lock se règle à chaud, se journalise et survit au redémarrage', async () => {
     const home = await tempVault();
     await ensureBroker(home);
-    const unlocked = await call<StatusPayload>(home, { op: 'unlock', password: PASSWORD });
+    const unlocked = await call<StatusPayload>(home, { op: 'unlock', password: PASSWORD, grant: true });
     const session = unlocked.session!;
 
     await expect(call(home, { op: 'auto-lock', seconds: 120 })).rejects.toThrow(/session/);
@@ -153,6 +192,47 @@ describe('session', () => {
     while (await tryCall(home, { op: 'status' })) await Bun.sleep(25);
     await ensureBroker(home);
     expect((await call<StatusPayload>(home, { op: 'status' })).auto_lock_seconds).toBe(120);
+  });
+
+  test('une session de shell ne peut pas couper l’auto-lock sans mot de passe', async () => {
+    process.env.HUSH_AUTO_LOCK = '2';
+    const home = await tempVault();
+    await ensureBroker(home);
+    const unlocked = await call<StatusPayload>(home, { op: 'unlock', password: PASSWORD });
+    const session = unlocked.session!;
+    await expect(call(home, { op: 'auto-lock', seconds: 0, session })).rejects.toThrow(/mot de passe maître/);
+    expect(loadConfig(home).preferences.autoLockSeconds).not.toBe(0);
+    expect((await call<StatusPayload>(home, { op: 'status' })).auto_lock_seconds).toBe(2);
+  });
+
+  test('un mot de passe maître faux ne repousse pas l’auto-lock', async () => {
+    process.env.HUSH_AUTO_LOCK = '2';
+    const home = await tempVault();
+    await ensureBroker(home);
+    const unlocked = await call<StatusPayload>(home, { op: 'unlock', password: PASSWORD });
+    const session = unlocked.session!;
+    const start = Date.now();
+    while (Date.now() - start < 5000) {
+      await expect(
+        call(home, {
+          op: 'token.create',
+          session,
+          password: 'wrong-password',
+          options: { name: 'bot', tags: ['ci'], types: [], items: [], ttlSeconds: 3600, uses: null },
+        }),
+      ).rejects.toThrow();
+      await Bun.sleep(200);
+    }
+    const deadline = Date.now() + 8000;
+    let locked = false;
+    while (Date.now() < deadline) {
+      await Bun.sleep(200);
+      if (!(await call<StatusPayload>(home, { op: 'status' })).unlocked) {
+        locked = true;
+        break;
+      }
+    }
+    expect(locked).toBe(true);
   });
 
   test('TuiClient applique l’auto-lock sans redémarrage', async () => {
@@ -210,5 +290,51 @@ describe('session', () => {
 
     await call(home, { session, op: 'purge', name: 'x' });
     expect(await call<ItemSummary[]>(home, { session, op: 'list', trash: true })).toHaveLength(0);
+  });
+
+  test('un wrap.master falsifié n’obtient pas de session sur un démon déjà ouvert', async () => {
+    const home = await tempVault();
+    await ensureBroker(home);
+    await call<StatusPayload>(home, { op: 'unlock', password: PASSWORD });
+
+    const db = openDb(join(home, 'vault.db'));
+    const meta = readMeta(db);
+    const attacker = 'Attacker-Chosen-Passphrase-2026';
+    const kek = await deriveKek(attacker, meta.kdfSalt, meta.kdf);
+    setMeta(db, 'wrap.master', seal(kek, randomBytesN(32), masterAad(meta.wrapVersion, meta.kdf, meta.kdfSalt)));
+    db.close();
+
+    await expect(call(home, { op: 'unlock', password: attacker, grant: true })).rejects.toThrow(/mot de passe/);
+    const status = await call<StatusPayload>(home, { op: 'status' });
+    expect(status.unlocked).toBe(true);
+  });
+
+  test('une enveloppe falsifiée au format 1 n’est ni migrée ni rescellée, et le refus est consigné', async () => {
+    const home = await tempVault();
+    await ensureBroker(home);
+    const { session } = await call<StatusPayload>(home, { op: 'unlock', password: PASSWORD });
+
+    const db = openDb(join(home, 'vault.db'));
+    const meta = readMeta(db);
+    const attacker = 'Attacker-Chosen-Passphrase-2026';
+    const good = getMeta(db, 'wrap.master')!;
+    const forged = seal(await deriveKek(attacker, meta.kdfSalt, meta.kdf), randomBytesN(32), AAD.vmk);
+    const mac = getMetaText(db, 'integrity.mac');
+    setMeta(db, 'wrap.master', forged);
+    setMeta(db, 'wrap.master.v', 1);
+
+    await expect(call(home, { op: 'unlock', password: attacker, grant: true })).rejects.toThrow(/mot de passe/);
+    expect(getMetaText(db, 'integrity.mac')).toBe(mac);
+    expect(getMetaText(db, 'wrap.master.v')).toBe('1');
+    expect(Buffer.from(getMeta(db, 'wrap.master')!).equals(Buffer.from(forged))).toBe(true);
+
+    const report = await call<{ entries: Array<{ action: string; outcome: string }> }>(home, { session: session!, op: 'audit' });
+    expect(report.entries.some((entry) => entry.action === 'unlock' && entry.outcome === 'denied')).toBe(true);
+
+    // L'enveloppe d'origine remise, le propriétaire rouvre son coffre.
+    setMeta(db, 'wrap.master', good);
+    setMeta(db, 'wrap.master.v', 2);
+    db.close();
+    expect((await call<StatusPayload>(home, { op: 'unlock', password: PASSWORD })).unlocked).toBe(true);
   });
 });

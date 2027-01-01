@@ -126,6 +126,32 @@ describe('quota d’un jeton', () => {
     ctx.db.close();
   });
 
+
+  test('un uses_left écrit après coup ne débloque pas le renouvellement', async () => {
+    const { ctx, path } = await setup();
+    const { token, row } = devToken(ctx, 2);
+    const meta = { name: 'agent', tags: ['dev'], types: [], items: [], sensitiveOk: true };
+    const key = hkdf(ctx.vmk, `coldvault/token-meta/v1:${ctx.meta.vaultId}`);
+    const scope = seal(key, utf8(JSON.stringify(meta)), Buffer.from(`coldvault:token-meta:v1:${row.id}`));
+    ctx.db.query('UPDATE tokens SET scope_enc = ?, uses_left = NULL WHERE id = ?').run(scope, row.id);
+    ctx.db.query('UPDATE tokens SET auth_tag = ? WHERE id = ?').run(legacyLiveTagV3(ctx, getToken(ctx.db, row.id)!), row.id);
+    sealIntegrityAt(ctx, 3);
+
+    const upgraded = await unlockVault(ctx.db, path, PASSWORD);
+    maintainKeys(upgraded);
+    await addLater(upgraded);
+    expect(() => rotateToken(upgraded, row.id)).toThrow(/usages inconnu/);
+
+    // L'agent remet un décompte dans le fichier après la mise à niveau.
+    upgraded.db.query('UPDATE tokens SET uses_left = 1 WHERE id = ?').run(row.id);
+    expect(() => rotateToken(upgraded, row.id)).toThrow(/usages inconnu/);
+    maintainKeys(upgraded);
+    expect(() => rotateToken(upgraded, row.id)).toThrow(/usages inconnu/);
+    expect(() => read(upgraded, token, 'later')).toThrow();
+    expect(checkIntegrity(upgraded)).toBe('ok');
+    ctx.db.close();
+  });
+
   test('un périmètre de jeton abîmé ne bloque pas le coffre', async () => {
     const { ctx } = await setup();
     const { token, row } = devToken(ctx, null);

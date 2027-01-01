@@ -148,6 +148,13 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
     state.unlockedAt = Date.now();
     state.pageAt = Date.now();
     await loadItems();
+    if (state.recoveryLost && !state.modal && !state.locked) {
+      state.recoveryLost = false;
+      notice(t('Nouvelle clé de secours'), [
+        { text: t('Le coffre s’est verrouillé avant que tu notes les 24 mots : ils ont été effacés.'), tone: 'amber' },
+        { text: t('L’ancienne clé ne vaut plus rien. Fais-en une autre : hush recovery-key'), tone: 'text' },
+      ]);
+    }
     // Coffre installé par un agent : la première connexion propose de choisir son mot de passe.
     if (!state.modal && client.isProvisional()) {
       open(state, passwordForm(true));
@@ -305,8 +312,13 @@ export async function runTuiNext(home: string, context?: string): Promise<void> 
       } else if (action.type === 'passwd') {
         const { current, next } = newPassword(form);
         const words = await client.changePassword(current, next);
+        // Coffre provisoire : la clé de secours vient d'être remplacée.
+        if (mine !== session) {
+          // Verrouillé entre-temps : les mots ne reviennent pas à l'écran.
+          if (words) state.recoveryLost = true;
+          return;
+        }
         close();
-        // Coffre provisoire : la clé de secours vient d'être remplacée. Affichée même si le coffre s'est verrouillé entre-temps.
         if (words) open(state, { kind: 'recovery', words, openedAt: Date.now() });
         say(next.length < 12 ? t('mot de passe changé — il est court') : t('mot de passe changé'), 'green');
       } else {

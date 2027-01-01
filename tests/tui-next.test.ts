@@ -348,12 +348,16 @@ describe('clé de secours neuve', () => {
     expect(state.modal).toBeNull();
   });
 
-  test('un verrouillage la masque sans la perdre', async () => {
-    const state = shown();
+  test('un verrouillage l’efface de la mémoire, et s’en souvient', async () => {
+    const state = unlocked();
+    const fresh = [...words];
+    openModal(state, { kind: 'recovery', words: fresh, openedAt: 0 }, 0);
     forget(state);
-    expect(await render(state)).not.toContain('mot01xx');
-    state.locked = false;
-    expect(await render(state)).toContain('mot24xx');
+    expect(JSON.stringify(state)).not.toContain('mot01xx');
+    expect(fresh.join('')).toBe('');
+    // Dit au déverrouillage suivant, même après un second verrouillage.
+    forget(state);
+    expect(state.recoveryLost).toBe(true);
   });
 });
 

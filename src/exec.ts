@@ -7,6 +7,7 @@
  * Cela évite les fuites accidentelles (historique, journal d'agent, fichier
  * temporaire), pas un agent qui choisit de lancer « env ».
  */
+import { dlopen, FFIType } from 'bun:ffi';
 import { constants } from 'node:os';
 import { t } from './i18n.ts';
 import { HushError } from './errors.ts';
@@ -31,6 +32,32 @@ export function checkEnvName(name: string): string {
   return name;
 }
 
+const PR_SET_DUMPABLE = 4;
+let environHidden = false;
+
+/**
+ * Linux : retire à la commande l'environnement de « hush », qu'elle lirait dans
+ * `/proc/$PPID/environ` (mot de passe, session ou jeton), et sa mémoire. Un
+ * processus « non dumpable » n'ouvre plus ces fichiers qu'à root. Un shell
+ * intermédiaire ne suffirait pas : il reste à remonter d'un parent. Le fils, lui,
+ * redevient ordinaire à son lancement. Meilleur effort : sans libc connue, la
+ * commande est lancée quand même.
+ */
+export function hideEnviron(): void {
+  if (environHidden || process.platform !== 'linux') return;
+  const musl = `libc.musl-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}.so.1`;
+  for (const name of ['libc.so.6', musl]) {
+    try {
+      const long = FFIType.u64;
+      const libc = dlopen(name, { prctl: { args: [FFIType.i32, long, long, long, long], returns: FFIType.i32 } });
+      environHidden = libc.symbols.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) === 0;
+      return;
+    } catch {
+      /* autre libc */
+    }
+  }
+}
+
 /** L'environnement du fils : jamais les accès au coffre du parent. */
 export function childEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
   const env: Record<string, string> = {};
@@ -49,6 +76,7 @@ export interface ExecOptions {
 
 /** Lance la commande et renvoie son code de sortie. */
 export async function execWithSecret({ command, value, envName }: ExecOptions): Promise<number> {
+  hideEnviron();
   const env = childEnv(process.env);
   if (envName !== null) {
     if (value.includes('\0')) throw new HushError(t('cette valeur ne tient pas dans une variable : utilise --stdin'));
@@ -234,6 +262,7 @@ function track(tree: ProcessTree): () => void {
  * sous-processus ; au-delà de EXEC_MAX_CAPTURE octets de sortie, aussi.
  */
 export async function runCaptured({ command, value, envName, timeoutMs }: CaptureOptions): Promise<CapturedRun> {
+  hideEnviron();
   const env = childEnv(process.env);
   if (envName !== null) {
     if (value.includes('\0')) throw new HushError(t('cette valeur ne tient pas dans une variable : utilise --stdin'));

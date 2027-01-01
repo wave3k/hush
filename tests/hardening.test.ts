@@ -77,6 +77,10 @@ describe('affichage : texte venu d’un agent', () => {
     expect(hasTerminalControls('ok\x1b]52;c;ZXZpbA==\x07')).toBe(true);
     expect(hasTerminalControls('ligne\x9b2K')).toBe(true);
     expect(hasTerminalControls('nul\x00')).toBe(true);
+    // Un CR seul recouvre la ligne ; un CRLF (clé venue de Windows) reste permis.
+    expect(hasTerminalControls('visible\rOVERWRITE')).toBe(true);
+    expect(hasTerminalControls('fin\r')).toBe(true);
+    expect(hasTerminalControls('-----BEGIN KEY-----\r\nabc\r\n-----END KEY-----\r\n')).toBe(false);
   });
 
   test('une demande au nom piégé est refusée ; la raison est nettoyée et bornée', async () => {

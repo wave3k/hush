@@ -47,12 +47,21 @@ export type Op = AdminOp | DataOp;
 export type Request = Op & { session?: string; password?: string };
 
 /**
- * Ce qui fabrique un accès. Une session s'hérite par l'environnement : un agent
+ * Ce qui fabrique un accès, révèle une proposition ou touche au journal. Une session s'hérite par l'environnement : un agent
  * lancé depuis un shell déverrouillé la détient. Elle ne suffit donc pas ici ;
  * seule une session ouverte avec `grant` (la TUI, qui ne l'exporte jamais) en est
  * dispensée de redonner le mot de passe.
  */
-export const GRANT_OPS = new Set(['approve', 'token.create', 'token.rotate', 'proposal.accept']);
+export const GRANT_OPS = new Set([
+  'approve',
+  'token.create',
+  'token.rotate',
+  'proposal.accept',
+  'proposal.reveal',
+  'audit.export',
+  'audit.prune',
+  'auto-lock',
+]);
 
 /** Opérations que le démon sert sans jeton de session. */
 export const SESSIONLESS_OPS = new Set(['ping', 'status', 'fingerprint', 'unlock', 'lock', 'shutdown']);

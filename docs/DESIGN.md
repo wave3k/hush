@@ -635,7 +635,8 @@ agent ──hush_get_secret(github, "deploy")──▶ hush mcp
 agent ◀──────────── value ─────────────────────┘
 ```
 
-`hush approve` shows the request and asks before granting (`--yes` in a script).
+`hush approve` shows the request and asks before granting (in a script, `--yes` with the
+`--digest` shown by `hush pending`).
 The approval is bound to what was read: if the request or the requester's key
 changes in the file in between, it is refused.
 
@@ -677,8 +678,9 @@ reads, local or remote, on the machine where `hush mcp` runs.
   `ssh-agent`: `eval "$(hush unlock)"` exports it into `HUSH_SESSION` for this
   shell (`--shell fish` for fish, `--shell powershell` for PowerShell; `hush lock` takes the same option). The TUI does not inherit it: it asks for the
   password and keeps its own session in memory.
-- A session handed to a shell **cannot grant**: `approve`, `token.create` and
-  `token.rotate` also carry the master password, checked by the daemon (and
+- A session handed to a shell **cannot grant**: `approve`, `token.create`,
+  `token.rotate`, `proposal.accept`, `proposal.reveal`, `audit.export`,
+  `audit.prune` and `auto-lock` also carry the master password, checked by the daemon (and
   counted by the brute-force limiter). Only the TUI's session is exempt.
 - **Without a session token, the daemon refuses** anything that touches secrets,
   even when unlocked: an agent launched elsewhere under the same account gets

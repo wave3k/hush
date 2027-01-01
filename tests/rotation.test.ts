@@ -246,3 +246,37 @@ describe('migration schéma 4 → 5', () => {
     db.close();
   });
 });
+
+describe('la liste des clés d’un jeton est effacée hors de Hush', () => {
+  for (const [what, end] of [
+    ['révocation', (ctx: VaultContext, id: string) => void revokeAndRotate(ctx, id)],
+    ['expiration', (ctx: VaultContext, id: string) => void ctx.db.query('UPDATE tokens SET expires_at = ? WHERE id = ?').run(Date.now() - 1, id)],
+  ] as const) {
+    test(`${what} : la clé gardée ne lit pas la valeur suivante`, async () => {
+      const ctx = await setup();
+      const item = addItem(ctx, { name: 'k', type: 'api_token', value: 'v1', tags: ['dev'] });
+      const { token, row } = createToken(ctx, scope(['dev']));
+      const cached = stealKey(ctx, token, item.id);
+      ctx.db.query('DELETE FROM token_keys WHERE token_id = ?').run(row.id);
+
+      end(ctx, row.id);
+      await edit(ctx, 'k', 'v2');
+      expect(() => readWithCachedKey(ctx, item.id, cached)).toThrow();
+    });
+  }
+
+
+  test('révocation pendant que l’item est à la corbeille : la clé gardée ne lit pas la valeur écrite après restauration', async () => {
+    const ctx = await setup();
+    const item = addItem(ctx, { name: 'k', type: 'api_token', value: 'v1', tags: ['dev'] });
+    const { token, row } = createToken(ctx, scope(['dev']));
+    const cached = stealKey(ctx, token, item.id);
+    ctx.db.query('DELETE FROM token_keys WHERE token_id = ?').run(row.id);
+
+    await executeOp(ctx, { op: 'rm', name: 'k' });
+    revokeAndRotate(ctx, row.id);
+    await executeOp(ctx, { op: 'restore', name: 'k' });
+    await edit(ctx, 'k', 'v2');
+    expect(() => readWithCachedKey(ctx, item.id, cached)).toThrow();
+  });
+});

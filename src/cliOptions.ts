@@ -24,7 +24,7 @@ const OPTIONS: Record<string, string[]> = {
   mcp: [],
   pending: [],
   requests: [],
-  approve: ['ttl', 'uses', 'allow-sensitive'],
+  approve: ['ttl', 'uses', 'allow-sensitive', 'digest'],
   deny: [],
   review: ['window'],
   window: [],

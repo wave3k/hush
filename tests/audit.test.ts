@@ -212,6 +212,25 @@ describe("journal d'audit — intégrité", () => {
     expect(readAudit(ctx).state).toBe('altéré');
   });
 
+  test('remettre une ancre plus ancienne et effacer les entrées au-delà est détecté', async () => {
+    const ctx = await filled();
+    const { getMetaText } = await import('../src/db.ts');
+    const { checkIntegrity } = await import('../src/integrity.ts');
+    const anchor = getMetaText(ctx.db, 'audit.anchor')!;
+    const seq = getMetaText(ctx.db, 'audit.anchor.seq')!;
+    await executeOp(ctx, { op: 'add', options: { name: 'd', type: 'note', value: 'd', tags: [] } }, LOCAL);
+    await executeOp(ctx, { op: 'add', options: { name: 'e', type: 'note', value: 'e', tags: [] } }, LOCAL);
+    expect(readAudit(ctx)).toMatchObject({ state: 'ok', total: 5, anchored: 5 });
+
+    setMeta(ctx.db, 'audit.anchor', anchor);
+    setMeta(ctx.db, 'audit.anchor.seq', seq);
+    sql(ctx, 'DELETE FROM audit WHERE seq > ?', Number(seq));
+
+    expect(checkIntegrity(ctx)).toBe('altéré');
+    const report = (await executeAdminOp(ctx, { op: 'audit' }, LOCAL)) as { state: string };
+    expect(report.state).toBe('altéré');
+  });
+
   test('une clé publique remplacée est détectée', async () => {
     const ctx = await filled();
     const { generateKeyPairSync } = await import('node:crypto');
@@ -453,5 +472,19 @@ describe('journal d\'audit — rétention, CLI', () => {
     const res = cli(second.home, ['audit', 'prune', '--archive', archive, '--yes']);
     expect(res.code).not.toBe(0);
     expect(res.err).toMatch(/autre coffre/);
+  });
+});
+
+describe('journal : nom demandé par un jeton', () => {
+  test('un nom démesuré ou piégé n’est pas consigné tel quel', async () => {
+    const { ctx } = await setup();
+    const token = await withToken(ctx);
+    const name = `\u001b]52;c;eA==\u0007${'Z'.repeat(100_000)}`;
+    expect(() => readWithToken(ctx.db, token, { op: 'get', name })).toThrow();
+
+    const entry = journal(ctx).at(-1)!;
+    expect(entry.outcome).toBe('denied');
+    expect(JSON.stringify(entry).length).toBeLessThan(1500);
+    expect(JSON.stringify(entry)).not.toContain('u001b');
   });
 });

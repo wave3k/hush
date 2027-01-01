@@ -11,6 +11,7 @@ import { openFrom, sealTo } from './sealed.ts';
 import { cleanName, mixesConfusableScripts } from './limits.ts';
 import { createToken, describeToken, getTokenFull, matchesScope, SENSITIVE_TYPES, type TokenSummary } from './tokens.ts';
 import { safeText } from './text.ts';
+import { resealing, revivedRequests } from './integrity.ts';
 import { listItems, type VaultContext } from './vault.ts';
 
 /*
@@ -132,9 +133,15 @@ export function describeClaim(body: Pick<RequestBody, 'tool' | 'command' | 'comm
 export const describeTarget = (body: Pick<RequestBody, 'kind' | 'target'>): string =>
   body.kind === 'tag' ? `#${body.target}` : body.target;
 
-/** Les demandes restées sans réponse passent à « expired ». */
-export function sweepRequests(db: Database, now = Date.now()): void {
-  db.query("UPDATE requests SET status = 'expired' WHERE status = 'pending' AND expires_at <= ?").run(now);
+/** Les demandes restées sans réponse passent à « expired », et le sceau le retient. */
+export function sweepRequests(ctx: VaultContext, now = Date.now()): void {
+  const due = "status = 'pending' AND expires_at <= ?";
+  if (!ctx.db.query(`SELECT 1 FROM requests WHERE ${due} LIMIT 1`).get(now)) return;
+  atomic(ctx.db, () =>
+    resealing(ctx, () => {
+      ctx.db.query(`UPDATE requests SET status = 'expired', decided_at = COALESCE(decided_at, ?) WHERE ${due}`).run(now, now);
+    }),
+  );
 }
 
 export function countPending(db: Database, now = Date.now()): number {
@@ -285,7 +292,7 @@ function readRow(ctx: VaultContext, row: RequestRow, key: KeyObject): AccessRequ
 
 /** Demandes lisibles avec la VMK, plus récentes d'abord. Les illisibles sont ignorées. */
 export function listRequests(ctx: VaultContext, options: { pendingOnly?: boolean } = {}): AccessRequest[] {
-  sweepRequests(ctx.db);
+  sweepRequests(ctx);
   if (!auditPublicKey(ctx.db)) return [];
   const key = auditPrivateKey(ctx);
   const rows = ctx.db
@@ -296,8 +303,10 @@ export function listRequests(ctx: VaultContext, options: { pendingOnly?: boolean
     )
     .all() as RequestRow[];
 
+  const revived = revivedRequests(ctx.db);
   const out: AccessRequest[] = [];
   for (const row of rows) {
+    if (row.status === 'pending' && revived.has(row.id)) continue;
     try {
       out.push(readRow(ctx, row, key));
     } catch {
@@ -320,7 +329,7 @@ function findRow(db: Database, query: string): RequestRow {
 }
 
 export function getRequest(ctx: VaultContext, id: string): AccessRequest {
-  sweepRequests(ctx.db);
+  sweepRequests(ctx);
   return readRow(ctx, findRow(ctx.db, id), auditPrivateKey(ctx));
 }
 
@@ -344,6 +353,9 @@ export interface ApproveOptions {
 export function approveRequest(ctx: VaultContext, id: string, options: ApproveOptions): AccessRequest {
   const request = getRequest(ctx, id);
   id = request.id;
+  if (revivedRequests(ctx.db).has(id)) {
+    throw new HushError(t('cette demande a déjà été close — elle ne peut plus être rouverte'));
+  }
   if (request.status !== 'pending') throw new HushError(t('demande {id} déjà {status}', { id, status: statusLabel(request.status) }));
   if (options.digest !== request.digest) {
     throw new HushError(t('la demande a changé depuis sa lecture, ou le client est trop ancien — relis-la (hush pending) avant d’accorder'));
@@ -376,17 +388,24 @@ export function approveRequest(ctx: VaultContext, id: string, options: ApproveOp
   }
 
   const row = ctx.db.query('SELECT pubkey FROM requests WHERE id = ?').get(id) as { pubkey: Uint8Array };
-  ctx.db
-    .query("UPDATE requests SET status = 'approved', decided_at = ?, token_id = ?, grant_enc = ? WHERE id = ?")
-    .run(Date.now(), created.row.id, sealTo(new Uint8Array(row.pubkey), utf8(created.token), grantInfo(id)), id);
+  resealing(ctx, () => {
+    ctx.db
+      .query("UPDATE requests SET status = 'approved', decided_at = ?, token_id = ?, grant_enc = ? WHERE id = ?")
+      .run(Date.now(), created.row.id, sealTo(new Uint8Array(row.pubkey), utf8(created.token), grantInfo(id)), id);
+  });
   return getRequest(ctx, id);
 }
 
 export function denyRequest(ctx: VaultContext, id: string): AccessRequest {
   const request = getRequest(ctx, id);
   id = request.id;
+  if (revivedRequests(ctx.db).has(id)) {
+    throw new HushError(t('cette demande a déjà été close — elle ne peut plus être rouverte'));
+  }
   if (request.status !== 'pending') throw new HushError(t('demande {id} déjà {status}', { id, status: statusLabel(request.status) }));
-  ctx.db.query("UPDATE requests SET status = 'denied', decided_at = ? WHERE id = ?").run(Date.now(), id);
+  resealing(ctx, () => {
+    ctx.db.query("UPDATE requests SET status = 'denied', decided_at = ? WHERE id = ?").run(Date.now(), id);
+  });
   return getRequest(ctx, id);
 }
 

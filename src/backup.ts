@@ -1,12 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { t } from './i18n.ts';
 import { Database } from 'bun:sqlite';
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdtempSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  copyFileSync,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { appendAudit, readAudit, type AuditActor, type AuditState } from './audit.ts';
 import { inspectVault } from './doctor.ts';
-import { getMetaText, openDb, readMeta } from './db.ts';
+import { getMetaText, listClients, openDb, readMeta, type ClientRow } from './db.ts';
 import { HushError } from './errors.ts';
 import { checkIntegrity, type IntegrityState } from './integrity.ts';
 import { ensureHome } from './paths.ts';
@@ -53,6 +68,8 @@ export interface RestoreResult extends BackupCheck {
   previous_unreadable: boolean;
   /** Jetons redevenus actifs : révoqués après la sauvegarde, ils revivent. */
   active_tokens: TokenSummary[];
+  /** Appareils appairés dans la sauvegarde : un unpair après elle est annulé. */
+  paired_clients: Pick<ClientRow, 'id' | 'label'>[];
 }
 
 const stamp = (date = new Date()): string => {
@@ -65,7 +82,15 @@ const SIDECARS = ['-wal', '-shm', '-journal'];
 
 /** Nom libre pour la copie de l'ancien coffre : deux restaurations dans la même seconde n'en perdent aucune. */
 function freeName(base: string): string {
-  const taken = (name: string): boolean => ['', ...SIDECARS].some((suffix) => existsSync(name + suffix));
+  const taken = (name: string): boolean =>
+    ['', ...SIDECARS].some((suffix) => {
+      try {
+        lstatSync(name + suffix);
+        return true;
+      } catch {
+        return false;
+      }
+    });
   let name = base;
   for (let n = 2; taken(name); n += 1) name = `${base}-${n}`;
   return name;
@@ -74,21 +99,39 @@ function freeName(base: string): string {
 export const defaultBackupPath = (home: string): string => join(home, 'backups', `hush-${stamp()}.db`);
 
 /**
- * `VACUUM INTO` crée le fichier avec l'umask (souvent 0644) : on la resserre le
- * temps de l'appel, qui est synchrone. Créer d'abord le fichier vide en 0600 ne
- * marche pas partout : le SQLite de macOS refuse une destination qui existe.
+ * `VACUUM INTO` suit un lien posé à l'emplacement de la copie, et contrôler avant
+ * laisse le temps de l'y poser. SQLite écrit donc dans un dossier à nous seuls,
+ * puis la copie est créée à sa place en exclusivité (`wx`) : tout ce qui s'y
+ * trouve déjà, lien pendant compris, fait échouer. L'umask resserrée vaut pour
+ * l'instantané, et l'appel est synchrone.
  */
 export function vacuumPrivate(db: Database, dest: string): void {
-  if (existsSync(dest)) throw new HushError(t('{target} existe déjà — choisis un autre nom', { target: dest }));
+  refuseSymlink(dest, t('la destination de la sauvegarde'));
+  const taken = (): HushError => new HushError(t('{target} existe déjà — choisis un autre nom', { target: dest }));
+  if (existsSync(dest)) throw taken();
+  const dir = mkdtempSync(join(tmpdir(), 'hush-copie-'));
   const previous = process.umask(0o077);
   try {
-    db.query('VACUUM INTO ?').run(dest);
-  } catch (error) {
-    // Apparu entre-temps, le fichier n'est pas à nous : on ne l'efface pas.
-    if (!(error instanceof Error && error.message.includes('already exists'))) rmSync(dest, { force: true });
-    throw error;
+    const copy = join(dir, 'vault.db');
+    db.query('VACUUM INTO ?').run(copy);
+    let fd: number;
+    try {
+      fd = openSync(dest, 'wx', 0o600);
+    } catch (error) {
+      throw (error as NodeJS.ErrnoException).code === 'EEXIST' ? taken() : error;
+    }
+    try {
+      writeFileSync(fd, readFileSync(copy));
+      fsyncSync(fd);
+    } catch (error) {
+      rmSync(dest, { force: true });
+      throw error;
+    } finally {
+      closeSync(fd);
+    }
   } finally {
     process.umask(previous);
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -217,19 +260,24 @@ function isDamaged(error: unknown): boolean {
  * de passe faux est celui du vrai dossier, la mise à niveau et l'entrée de journal
  * sont écrites, et rien de tout cela ne peut plus échouer après le remplacement.
  */
-async function prepareIncoming(incoming: string, password: string, source: string): Promise<TokenSummary[]> {
+async function prepareIncoming(
+  incoming: string,
+  password: string,
+  source: string,
+): Promise<{ tokens: TokenSummary[]; clients: Pick<ClientRow, 'id' | 'label'>[] }> {
   const db = openDb(incoming);
   try {
     const ctx = await unlockVault(db, incoming, password);
     try {
       appendAudit(db, { actor: { kind: 'local' }, action: 'restore-backup', outcome: 'ok', detail: source }, ctx);
-      const activeTokens = listTokensFull(ctx)
+      const tokens = listTokensFull(ctx)
         .map(describeToken)
         .filter((token) => token.status === 'actif');
+      const clients = listClients(db).map((client) => ({ id: client.id, label: client.label }));
       // Le fichier va être renommé seul : tout doit être dedans, rien dans un -wal.
       const mode = db.query<{ journal_mode: string }, []>('PRAGMA journal_mode = DELETE').get()?.journal_mode;
       if (mode !== 'delete') throw new HushError(t('la copie à installer est restée ouverte — restauration annulée'));
-      return activeTokens;
+      return { tokens, clients };
     } finally {
       ctx.vmk.fill(0);
     }
@@ -265,7 +313,10 @@ export async function restoreBackup(vaultFile: string, backup: string, password:
   discard();
 
   let check: BackupCheck;
-  let activeTokens: TokenSummary[];
+  let incomingState: { tokens: TokenSummary[]; clients: Pick<ClientRow, 'id' | 'label'>[] } = {
+    tokens: [],
+    clients: [],
+  };
   let previous = '';
   let unreadable = false;
   try {
@@ -277,7 +328,7 @@ export async function restoreBackup(vaultFile: string, backup: string, password:
     }
     check = { ...(await verifyBackup(incoming, password, dirname(target))), path: source };
     if (!check.healthy) throw new HushError(t('la sauvegarde ne passe pas la vérification — restauration annulée'));
-    activeTokens = await prepareIncoming(incoming, password, source);
+    incomingState = await prepareIncoming(incoming, password, source);
 
     if (existsSync(target)) {
       previous = freeName(`${target}.avant-restauration-${stamp()}`);
@@ -334,5 +385,11 @@ export async function restoreBackup(vaultFile: string, backup: string, password:
     /* systèmes sans permissions POSIX */
   }
 
-  return { ...check, previous, previous_unreadable: unreadable, active_tokens: activeTokens };
+  return {
+    ...check,
+    previous,
+    previous_unreadable: unreadable,
+    active_tokens: incomingState.tokens,
+    paired_clients: incomingState.clients,
+  };
 }

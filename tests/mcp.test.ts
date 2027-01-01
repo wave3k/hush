@@ -121,7 +121,7 @@ describe('demandes d’accès', () => {
     expect(() => approveAsShown(ctx, missing)).toThrow('aucun secret');
 
     const late = createRequest(ctx.db, body('github'), keys.publicRaw);
-    sweepRequests(ctx.db, Date.now() + 11 * 60 * 1000);
+    sweepRequests(ctx, Date.now() + 11 * 60 * 1000);
     expect(pollRequest(ctx.db, late, keys.privateKey, keys.publicRaw).status).toBe('expired');
   });
 

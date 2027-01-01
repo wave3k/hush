@@ -48,9 +48,10 @@ test('SQLite reçoit une destination qui n’existe pas encore, et l’umask est
   const dest = join(dir, 'copie.db');
   const before = process.umask();
   let existed: boolean | null = null;
-  const db = { query: () => ({ run: () => { existed = fs.existsSync(dest); throw new Error('disque plein'); } }) };
+  const db = { query: () => ({ run: (copy: string) => { existed = fs.existsSync(copy); throw new Error('disque plein'); } }) };
   expect(() => vacuumPrivate(db as never, dest)).toThrow('disque plein');
   expect(existed).toBe(false as never);
+  expect(fs.existsSync(dest)).toBe(false);
   expect(process.umask()).toBe(before);
 });
 

@@ -958,9 +958,13 @@ async function cmdPending(flags: Record<string, FlagValue>, all: boolean): Promi
       ['ID', t('DEMANDEUR'), t('SECRET PROPOSÉ'), t('ÉTAT'), t('RAISON')],
     );
   }
+  // Ce que « approve --yes --digest » attend : l'empreinte de ce qui vient d'être lu.
+  for (const entry of [...requests, ...proposals]) {
+    if (entry.status === 'pending') ui.out(ui.dim(`  ${entry.id}  --digest ${entry.digest}`));
+  }
   if (!all) {
     ui.out();
-    ui.out(ui.dim('  hush approve <id> [--ttl 10m] [--uses 1|unlimited]   ·   hush deny <id>'));
+    ui.out(ui.dim('  hush approve <id> [--digest …] [--ttl 10m] [--uses 1|unlimited]   ·   hush deny <id>'));
   }
 }
 
@@ -976,6 +980,16 @@ async function findProposal(flags: Record<string, FlagValue>, id: string): Promi
   return matching.length === 1 ? matching[0]! : null;
 }
 
+/** Empreinte fournie avec --digest (scripts) : 64 hex. */
+function digestFlag(flags: Record<string, FlagValue>): string | null {
+  if (typeof flags.digest !== 'string') return null;
+  const value = flags.digest.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(value)) {
+    throw new HushError(t('--digest attend l’empreinte à 64 caractères hex (celle de « hush pending »)'));
+  }
+  return value;
+}
+
 /** « hush approve » sur un secret proposé : il entre dans le coffre. */
 async function approveProposal(flags: Record<string, FlagValue>, proposal: Proposal): Promise<void> {
   if (flags.yes !== true && !process.stdin.isTTY) throw new HushError(t('confirmation requise : relance avec --yes'));
@@ -985,7 +999,10 @@ async function approveProposal(flags: Record<string, FlagValue>, proposal: Propo
     return;
   }
   if (flags.yes !== true) throw new HushError(t('confirmation requise : relance avec --yes'));
-  const accepted = await adminCall<Proposal>(flags, { op: 'proposal.accept', id: proposal.id, digest: proposal.digest });
+  // --yes : l'empreinte doit venir de la lecture, pas de la ligne live (remplaçable).
+  const pinned = digestFlag(flags);
+  if (!pinned) throw new HushError(t('--yes exige --digest <empreinte> (celle de « hush pending »)'));
+  const accepted = await adminCall<Proposal>(flags, { op: 'proposal.accept', id: proposal.id, digest: pinned });
   if (isJson(flags)) ui.json(accepted);
   else ui.out(`${ui.ok('✓')} ${t('« {name} » ajouté au coffre', { name: safeText(accepted.name) })}`);
 }
@@ -993,7 +1010,7 @@ async function approveProposal(flags: Record<string, FlagValue>, proposal: Propo
 /** Accorde une demande : un jeton limité, chiffré pour le seul demandeur. */
 async function cmdApprove(flags: Record<string, FlagValue>, positional: string[]): Promise<void> {
   const id = positional[0];
-  if (!id) throw new HushError(t('usage : hush approve <id> [--ttl 10m] [--uses 1|unlimited]'));
+  if (!id) throw new HushError(t('usage : hush approve <id> [--ttl 10m] [--uses 1|unlimited] [--digest …]'));
   const ttlSeconds = typeof flags.ttl === 'string' ? parseTtl(flags.ttl) : null;
   let uses: number | null | undefined;
   if (typeof flags.uses === 'string') {
@@ -1013,10 +1030,18 @@ async function cmdApprove(flags: Record<string, FlagValue>, positional: string[]
     if (proposal) return approveProposal(flags, proposal);
   }
 
+  // --yes : l'empreinte doit être celle lue plus tôt. Sans elle, on reprendrait
+  // la ligne live — remplaçable dans le fichier entre « pending » et « approve ».
+  const pinned = digestFlag(flags);
+  if (flags.yes === true && !pinned) {
+    throw new HushError(t('--yes exige --digest <empreinte> (celle de « hush pending »)'));
+  }
+  const digest = pinned ?? shown?.digest ?? '';
+
   const op: AdminDataOp = {
     op: 'approve',
     id: shown?.id ?? id,
-    digest: shown?.digest ?? '',
+    digest,
     ttlSeconds,
     ...(uses !== undefined ? { uses } : {}),
     allowSensitive: flags['allow-sensitive'] === true,
@@ -1365,6 +1390,13 @@ async function cmdRestoreBackup(flags: Record<string, FlagValue>, positional: st
     ui.out(ui.warn(t('  {v} d’agent {v2} dans la sauvegarde. Un jeton révoqué après', { v: count(n, 'jeton', 'jetons'), v2: n === 1 ? t('actif') : t('actifs') })));
     ui.out(ui.warn(t('  la sauvegarde est redevenu valable : vérifie avec « hush token list » et révoque.')));
     for (const token of result.active_tokens) ui.out(ui.dim(`    ${token.id.slice(0, 8)}  ${token.name}`));
+  }
+  if (result.paired_clients.length) {
+    ui.out();
+    const n = result.paired_clients.length;
+    ui.out(ui.warn(t('  {v} d’appareil {v2} dans la sauvegarde. Un appareil désappairé après', { v: count(n, 'appareil', 'appareils'), v2: n === 1 ? t('appairé') : t('appairés') })));
+    ui.out(ui.warn(t('  la sauvegarde est redevenu valable : vérifie avec « hush clients » et « hush unpair ».')));
+    for (const client of result.paired_clients) ui.out(ui.dim(`    ${client.id.slice(0, 8)}  ${client.label}`));
   }
 }
 
@@ -2869,7 +2901,7 @@ function cmdHelp(): void {
   ui.out();
   ui.out(`    hush mcp                         ${t('serveur MCP en stdio (ssh vps hush mcp à distance)')}`);
   ui.out(`    hush pending                     ${t('demandes d’accès en attente (requests : toutes)')}`);
-  ui.out(`    hush approve <id>                ${t('accorder (--ttl 10m, --uses 1|unlimited, --allow-sensitive, --yes)')}`);
+  ui.out(`    hush approve <id>                ${t('accorder (--digest, --ttl 10m, --uses 1|unlimited, --allow-sensitive, --yes)')}`);
   ui.out(`    hush deny <id>                   ${t('refuser')}`);
   ui.out(`    hush review                      ${t('traiter les demandes une par une')}`);
   ui.out(`    hush window [on|off|test]        ${t('ouvrir une fenêtre à chaque demande (désactivé par défaut)')}`);

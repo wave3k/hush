@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, statSync } from 'node:fs';
+import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_PREFERENCES,
   emptyConfig,
+  getContext,
   loadConfig,
   parseTarget,
   removeContext,
@@ -183,4 +184,46 @@ test('la TUI refuse un nom réservé avant d’envoyer le code d’appairage', a
   // Envoyé d'abord, l'appel SSH échouerait avec un autre message.
   const pairing = new TuiClient(tempHome()).pair('local', 'local', 'code', 'empreinte');
   await expect(pairing).rejects.toThrow(/déjà pris/);
+});
+
+describe('nom de contexte réservé par le langage', () => {
+  test('« __proto__ » n’est jamais enregistré ni choisi', () => {
+    const home = tempHome();
+    const entry = { name: '__proto__', target: 'ssh://vps', clientId: 'c', label: 'l', fingerprint: 'f' };
+    expect(() => upsertContext(home, entry)).toThrow();
+    for (const name of ['__proto__', 'constructor', 'toString']) expect(() => setDefault(home, name)).toThrow();
+    expect(loadConfig(home).default).toBe('local');
+  });
+
+
+  test('un config.toml déjà écrit avec ce nom ne vise jamais le coffre local en silence', () => {
+    const home = tempHome();
+    for (const name of ['__proto__', 'constructor']) {
+      writeFileSync(join(home, 'config.toml'), `default = "${name}"\n`);
+      const config = loadConfig(home);
+      expect(config.default).toBe(name);
+      expect(config.vaults[name]).toBeUndefined();
+      expect(getContext(home, name)).toBeNull();
+      expect(removeContext(home, name)).toBe(false);
+      expect(() => renameContext(home, name, 'vps')).toThrow(/inconnu/);
+
+      const listed = Bun.spawnSync(['bun', 'run', 'src/main.ts', 'list', '--home', home], {
+        cwd: join(import.meta.dir, '..'),
+        env: { ...process.env, HUSH_LANG: 'fr', HUSH_PASSWORD: 'x', HUSH_TOKEN: '' },
+      });
+      expect(listed.exitCode).not.toBe(0);
+      expect(listed.stderr.toString()).toContain('contexte inconnu');
+      // Réparable par l'utilisateur.
+      setDefault(home, 'local');
+      expect(loadConfig(home).default).toBe('local');
+    }
+  });
+
+  test('renommer vers ce nom est refusé, et les autres contextes survivent à l’enregistrement', () => {
+    const home = tempHome();
+    upsertContext(home, entry);
+    for (const name of ['__proto__', 'constructor']) expect(() => renameContext(home, 'vps', name)).toThrow(/déjà pris/);
+    renameContext(home, 'vps', 'prod');
+    expect(Object.keys(loadConfig(home).vaults)).toEqual(['prod']);
+  });
 });

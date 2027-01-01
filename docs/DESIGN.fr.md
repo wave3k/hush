@@ -639,7 +639,8 @@ agent ──hush_get_secret(github, "déployer")──▶ hush mcp
 agent ◀──────────── valeur ──────────────────────┘
 ```
 
-`hush approve` affiche la demande et demande confirmation (`--yes` en script).
+`hush approve` affiche la demande et demande confirmation (en script, `--yes` avec le
+`--digest` affiché par `hush pending`).
 L'accord est lié à ce qui a été lu : si la demande ou la clé du demandeur change
 entre-temps dans le fichier, il est refusé.
 
@@ -681,8 +682,9 @@ serveur, local ou distant, sur la machine où tourne `hush mcp`.
   `eval "$(hush unlock)"` l'exporte dans `HUSH_SESSION` pour ce shell
   (`--shell fish` pour fish, `--shell powershell` pour PowerShell ; `hush lock` accepte la même option). La TUI n'en hérite pas : elle demande le mot de
   passe et garde sa propre session en mémoire.
-- Une session remise à un shell **n'accorde rien** : `approve`, `token.create` et
-  `token.rotate` portent aussi le mot de passe maître, vérifié par le démon (et
+- Une session remise à un shell **n'accorde rien** : `approve`, `token.create`,
+  `token.rotate`, `proposal.accept`, `proposal.reveal`, `audit.export`,
+  `audit.prune` et `auto-lock` portent aussi le mot de passe maître, vérifié par le démon (et
   compté par la limitation des tentatives). Seule la session de la TUI en est
   dispensée.
 - **Sans jeton de session, le démon refuse** tout ce qui touche aux secrets, même

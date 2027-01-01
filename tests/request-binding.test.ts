@@ -100,8 +100,11 @@ describe('hush approve en ligne de commande', () => {
     return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
   };
 
-  test('sans terminal, rien n’est accordé sans --yes ; avec, la demande est liée', async () => {
+  test('sans terminal, rien n’est accordé sans --yes ; avec --digest, la demande est liée', async () => {
     const { ctx, id } = await setup();
+    const digest = getRequest(ctx, id).digest;
+    // L'empreinte à redonner se lit aussi sans --json.
+    expect(cli(ctx, ['pending']).out).toContain(digest);
 
     const refused = cli(ctx, ['approve', id]);
     expect(refused.code).not.toBe(0);
@@ -109,8 +112,30 @@ describe('hush approve en ligne de commande', () => {
     expect(refused.err).toContain('--yes');
     expect(getRequest(ctx, id).status).toBe('pending');
 
-    expect(cli(ctx, ['approve', id.slice(0, 6), '--yes']).code).toBe(0);
+    const noDigest = cli(ctx, ['approve', id.slice(0, 6), '--yes']);
+    expect(noDigest.code).not.toBe(0);
+    expect(noDigest.err).toContain('--digest');
+    expect(getRequest(ctx, id).status).toBe('pending');
+
+    expect(cli(ctx, ['approve', id.slice(0, 6), '--yes', '--digest', digest]).code).toBe(0);
     expect(getRequest(ctx, id).status).toBe('approved');
+    ctx.db.close();
+  }, 60_000);
+
+  test('--yes avec l’empreinte d’avant un remplacement refuse l’accord', async () => {
+    const { ctx, id } = await setup();
+    const shown = getRequest(ctx, id);
+
+    const body = { kind: 'item', target: 'root-pw', reason: 'lire', requester: 'mcp' };
+    const forged = sealTo(auditPublicKey(ctx.db)!, utf8(JSON.stringify(body)), `hush/request/v1:${id}`);
+    ctx.db.query('UPDATE requests SET body = ? WHERE id = ?').run(forged, id);
+    expect(getRequest(ctx, id).target).toBe('root-pw');
+
+    const hijack = cli(ctx, ['approve', id, '--yes', '--digest', shown.digest]);
+    expect(hijack.code).not.toBe(0);
+    expect(hijack.err).toMatch(/changé|changed/i);
+    expect(getRequest(ctx, id).status).toBe('pending');
+    expect(listTokens(ctx.db)).toHaveLength(0);
     ctx.db.close();
   }, 60_000);
 });
