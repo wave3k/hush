@@ -106,6 +106,8 @@ export interface State {
   detail: Detail | null;
   modal: Modal | null;
   modalAt: number | null;
+  /** Clé de secours neuve effacée par un verrouillage avant d'avoir été notée : à dire au retour. */
+  recoveryLost: boolean;
   request: { view: RequestView; decision: 'approve' | 'deny' | null; decidedAt: number | null } | null;
   /** Demandes repoussées (« plus tard »). */
   later: Set<string>;
@@ -127,6 +129,7 @@ export const initialState = (context = 'local'): State => ({
   unlockingAt: null,
   unlockedAt: null,
   error: null,
+  recoveryLost: false,
   page: 'secrets',
   previousPage: 'secrets',
   pageAt: null,
@@ -165,10 +168,12 @@ export const initialState = (context = 'local'): State => ({
 
 /** Tout ce qui venait du coffre quitte la mémoire de l'écran. */
 export function forget(state: State): void {
-  const { context, later, settings, modal, modalAt } = state;
-  Object.assign(state, initialState(context), { later, settings, toast: null });
-  // Les 24 mots n'existent nulle part ailleurs : gardés, et masqués tant que c'est verrouillé.
-  if (modal?.kind === 'recovery') Object.assign(state, { modal, modalAt });
+  const { context, later, settings, modal } = state;
+  // Les 24 mots ouvrent le coffre : ils partent avec le reste. Pas encore notés,
+  // ils sont perdus, mais le mot de passe permet d'en refaire : on le dit.
+  const recoveryLost = state.recoveryLost || modal?.kind === 'recovery';
+  if (modal?.kind === 'recovery') modal.words.fill('');
+  Object.assign(state, initialState(context), { later, settings, toast: null, recoveryLost });
 }
 
 export interface Folder {

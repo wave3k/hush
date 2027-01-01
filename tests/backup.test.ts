@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readAudit } from '../src/audit.ts';
 import { createBackup, restoreBackup, verifyBackup } from '../src/backup.ts';
-import { openDb, SCHEMA_VERSION, setMeta } from '../src/db.ts';
+import { deleteClient, insertClient, openDb, SCHEMA_VERSION, setMeta } from '../src/db.ts';
 import { readUnlockState, registerUnlockFailure, unlockStatePath } from '../src/unlockLimit.ts';
 import { executeAdminOp, executeOp } from '../src/ops.ts';
 import { addItem, changeMasterPassword, initVault, unlockVault, type VaultContext } from '../src/vault.ts';
@@ -162,6 +162,24 @@ describe('restauration', () => {
 
     const result = await restoreBackup(ctx.path, dest, PASSWORD);
     expect(result.active_tokens.map((token) => token.name)).toEqual(['ci-bot']);
+  });
+
+  test('un appareil désappairé après la sauvegarde est signalé comme revenu', async () => {
+    const { home, ctx } = await setup();
+    insertClient(ctx.db, {
+      id: 'laptop-revoked',
+      label: 'laptop',
+      fingerprint: null,
+      pairedAt: Date.now(),
+      lastSeenAt: null,
+    });
+    const dest = join(home, 'b.db');
+    createBackup(ctx, dest, LOCAL);
+    deleteClient(ctx.db, 'laptop-revoked');
+    ctx.db.close();
+
+    const result = await restoreBackup(ctx.path, dest, PASSWORD);
+    expect(result.paired_clients).toEqual([{ id: 'laptop-revoked', label: 'laptop' }]);
   });
 
   test('un coffre abîmé est remplacé, et ses fichiers gardés tels quels', async () => {
@@ -343,6 +361,20 @@ describe('sauvegarde — CLI', () => {
   });
 });
 
+
+describe('sceau cassé', () => {
+  test('backup refuse sans avancer l’ancre ni écrire le journal', async () => {
+    const { home, ctx } = await setup();
+    const before = readAudit(ctx);
+    ctx.db.query("UPDATE items SET payload = x'00'").run();
+    const dest = join(home, 'b.db');
+    await expect(executeAdminOp(ctx, { op: 'backup', dest }, LOCAL)).rejects.toThrow(/intégrité/);
+    const after = readAudit(ctx);
+    expect(after.total).toBe(before.total);
+    expect(after.entries.map((e) => e.action)).toEqual(before.entries.map((e) => e.action));
+    expect(existsSync(dest)).toBe(false);
+  });
+});
 
 describe('restauration — démon qui ne répond pas', () => {
   test("restore-backup refuse quand le socket existe mais que le démon ne répond pas", async () => {

@@ -38,7 +38,8 @@ export const safeLines = (text: unknown): string =>
 
 /**
  * Vrai si le texte contient de quoi piloter un terminal (ESC, BEL, C0/C1).
- * Tabulation et sauts de ligne sont permis : une clé PEM reste intacte.
+ * Tabulation et sauts de ligne (LF, CRLF) sont permis : une clé PEM reste
+ * intacte. Un CR seul ramène au début de la ligne et la recouvre : il compte.
  */
-const TERMINAL_CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/;
+const TERMINAL_CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)/;
 export const hasTerminalControls = (text: string): boolean => TERMINAL_CONTROLS.test(text);

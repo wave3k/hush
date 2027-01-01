@@ -4,7 +4,7 @@ import type { Database } from 'bun:sqlite';
 import { itemsNeedingRotation, listStoredItems, listStoredVersions } from './db.ts';
 import { checkIntegrity, sealFingerprint, sealIntegrity, type IntegrityState } from './integrity.ts';
 import { decryptItem, openVersion, type VaultContext } from './vault.ts';
-import { appendAudit, readAudit, type AuditState } from './audit.ts';
+import { appendAudit, readAudit, restoreAuditPublicKey, type AuditState } from './audit.ts';
 import { checkPermissions, type PermissionReport } from './permissions.ts';
 import { describeUnlockLimiter } from './unlockLimit.ts';
 import { dirname } from 'node:path';
@@ -54,6 +54,7 @@ export function inspectVault(ctx: VaultContext, reseal = false): DoctorReport {
 
   if (reseal) {
     const before = sealFingerprint(db);
+    restoreAuditPublicKey(ctx);
     sealIntegrity(ctx);
     appendAudit(
       db,

@@ -412,7 +412,7 @@ describe('MCP', () => {
 // ------------------------------------------------------------------- P2
 
 import { lstatSync, mkdirSync, symlinkSync } from 'node:fs';
-import { createBackup, restoreBackup } from '../src/backup.ts';
+import { createBackup, restoreBackup, vacuumPrivate } from '../src/backup.ts';
 import { DEMO_PASSWORD } from '../src/demo.ts';
 import { openFrom, sealTo } from '../src/sealed.ts';
 import { rotateToken } from '../src/tokens.ts';
@@ -526,5 +526,56 @@ describe('divers', () => {
     symlinkSync(bon, lienSource);
     await expect(restoreBackup(join(dir, 'restaure.db'), lienSource, PASSWORD)).rejects.toThrow(/lien symbolique/);
     expect(lstatSync(bon).isSymbolicLink()).toBe(false);
+  }, 60_000);
+
+  test('VACUUM INTO refuse un lien symbolique pendant', async () => {
+    const { ctx } = await setup();
+    const dir = join(homeOf(ctx), 'sauv');
+    mkdirSync(dir);
+    const dest = join(dir, 'copie.db');
+    const victim = join(dir, 'victime.db');
+    symlinkSync(victim, dest);
+    expect(() => vacuumPrivate(ctx.db, dest)).toThrow(/lien symbolique/);
+    expect(existsSync(victim)).toBe(false);
+  });
+
+  test('un lien posé pendant la copie n’est pas suivi', async () => {
+    const { ctx } = await setup();
+    const dir = join(homeOf(ctx), 'sauv');
+    mkdirSync(dir);
+    const dest = join(dir, 'copie.db');
+    const victim = join(dir, 'victime.db');
+    // Le contrôle est passé ; le lien apparaît juste avant que SQLite écrive.
+    const racing = {
+      query: (sql: string) => ({
+        run: (to: string) => {
+          symlinkSync(victim, dest);
+          return ctx.db.query(sql).run(to);
+        },
+      }),
+    };
+    expect(() => vacuumPrivate(racing as never, dest)).toThrow(/existe déjà/);
+    expect(existsSync(victim)).toBe(false);
+    expect(lstatSync(dest).isSymbolicLink()).toBe(true);
+  });
+
+  test('restore-backup : un lien pendant au nom de l’ancien coffre n’est pas suivi', async () => {
+    const { ctx } = await setup();
+    const home = homeOf(ctx);
+    const backup = join(home, 'b.db');
+    createBackup(ctx, backup, { kind: 'local' });
+    const victim = join(home, 'victime.db');
+    const two = (n: number): string => String(n).padStart(2, '0');
+    // Le nom porte l'heure : on occupe ceux des trente prochaines secondes.
+    for (let s = 0; s < 30; s += 1) {
+      const d = new Date(Date.now() + s * 1000);
+      const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+      symlinkSync(victim, `${ctx.path}.avant-restauration-${stamp}`);
+    }
+    ctx.db.close();
+    const result = await restoreBackup(ctx.path, backup, PASSWORD);
+    expect(result.previous).toMatch(/-2$/);
+    expect(lstatSync(result.previous).isFile()).toBe(true);
+    expect(existsSync(victim)).toBe(false);
   }, 60_000);
 });

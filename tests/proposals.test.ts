@@ -193,12 +193,24 @@ describe('hush_add_secret', () => {
     const failed = await call(mcp, { name: 'npm', command: bun("console.log('demi-cle'); console.error('jeton demi-cle refusé'); process.exit(3)") });
     expect(failed.error).toBe(true);
     expect(failed.text).toContain('code 3');
-    expect(failed.text).toContain('refusé');
+    expect(failed.text).not.toContain('refusé');
     expect(failed.text).not.toContain('demi-cle');
     expect((await call(mcp, { name: 'npm', command: bun('') })).error).toBe(true);
     expect((await call(mcp, { name: 'npm', command: bun('process.stdout.write(Buffer.from([255, 0, 254]))') })).error).toBe(true);
     expect((await call(mcp, { name: 'npm' })).error).toBe(true);
     expect((await call(mcp, { name: 'npm', value: 'x', command: ['y'] })).error).toBe(true);
+    expect(listProposals(ctx)).toEqual([]);
+    mcp.close();
+  });
+
+  test('échec : un secret écrit seulement sur stderr n’est pas rendu à l’agent', async () => {
+    const ctx = await setup();
+    const mcp = new HushMcp(dirname(ctx.path!));
+    const secret = 'a'.repeat(32);
+    const failed = await call(mcp, { name: 'npm', command: bun(`console.error(${JSON.stringify(secret)}); process.exit(1)`) });
+    expect(failed.error).toBe(true);
+    expect(failed.text).toContain('code 1');
+    expect(failed.text).not.toContain(secret);
     expect(listProposals(ctx)).toEqual([]);
     mcp.close();
   });

@@ -8,8 +8,11 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AAD, deriveKek, seal } from '../src/crypto.ts';
-import { getMetaText, getToken, openDb, setMeta } from '../src/db.ts';
-import { sealIntegrityAt } from '../src/integrity.ts';
+import { readAudit } from '../src/audit.ts';
+import { inspectVault } from '../src/doctor.ts';
+import { getMeta, getMetaText, getToken, openDb, setMeta } from '../src/db.ts';
+import { checkIntegrity, sealIntegrityAt } from '../src/integrity.ts';
+import { generateKeyPair } from '../src/sealed.ts';
 import { executeOp } from '../src/ops.ts';
 import { createToken, getTokenFull, maintainKeys, readWithToken } from '../src/tokens.ts';
 import { addItem, initVault, unlockVault, type VaultContext } from '../src/vault.ts';
@@ -219,6 +222,8 @@ describe('sceau d’intégrité', () => {
       // Un chiffré plausible mais différent : celui de l'autre item.
       sql(ctx, 'UPDATE items SET payload = (SELECT payload FROM items WHERE id != ?) WHERE id = ?', id, id);
     }],
+    ['remplacer audit.pub', (ctx) => setMeta(ctx.db, 'audit.pub', generateKeyPair().publicRaw)],
+    ['remplacer wrap.recovery', (ctx) => setMeta(ctx.db, 'wrap.recovery', crypto.getRandomValues(new Uint8Array(60)))],
   ];
 
   for (const [label, attack] of attacks) {
@@ -227,6 +232,48 @@ describe('sceau d’intégrité', () => {
       await expect(executeOp(ctx, { op: 'list' })).rejects.toThrow(/intégrité/);
     });
   }
+
+  test('remplacer audit.pub casse le sceau sans VMK', async () => {
+    const { ctx } = await setup();
+    addItem(ctx, { name: 'k', type: 'note', value: 'v', tags: [] });
+    expect(checkIntegrity(ctx)).toBe('ok');
+    setMeta(ctx.db, 'audit.pub', generateKeyPair().publicRaw);
+    expect(checkIntegrity(ctx)).toBe('altéré');
+    await expect(executeOp(ctx, { op: 'list' })).rejects.toThrow(/intégrité/);
+  });
+
+  test('remplacer wrap.recovery casse le sceau sans VMK', async () => {
+    const { ctx } = await setup();
+    addItem(ctx, { name: 'k', type: 'note', value: 'v', tags: [] });
+    expect(checkIntegrity(ctx)).toBe('ok');
+    setMeta(ctx.db, 'wrap.recovery', crypto.getRandomValues(new Uint8Array(60)));
+    expect(checkIntegrity(ctx)).toBe('altéré');
+    await expect(executeOp(ctx, { op: 'list' })).rejects.toThrow(/intégrité/);
+  });
+
+  test('renouveler la clé de secours rescelle wrap.recovery', async () => {
+    const { rotateRecoveryKey } = await import('../src/vault.ts');
+    const { ctx } = await setup();
+    addItem(ctx, { name: 'k', type: 'note', value: 'v', tags: [] });
+    rotateRecoveryKey(ctx);
+    expect(checkIntegrity(ctx)).toBe('ok');
+    await executeOp(ctx, { op: 'list' });
+  });
+
+  test('récupération forcée : une clé de secours neuve ne valide pas le coffre altéré', async () => {
+    const { rotateRecoveryKey, unlockWithRecovery } = await import('../src/vault.ts');
+    const { mnemonicToEntropy } = await import('../src/mnemonic.ts');
+    const { ctx } = await setup();
+    const path = ctx.path;
+    addItem(ctx, { name: 'k', type: 'note', value: 'v', tags: [] });
+    const words = rotateRecoveryKey(ctx);
+    ctx.db.query('UPDATE items SET updated_at = updated_at + 1').run();
+    const forced = await unlockWithRecovery(ctx.db, path, mnemonicToEntropy(words), { force: true });
+    const fresh = rotateRecoveryKey(forced);
+    expect(checkIntegrity(forced)).toBe('altéré');
+    // Les nouveaux mots ouvrent bien le coffre, toujours signalé.
+    await expect(unlockWithRecovery(ctx.db, path, mnemonicToEntropy(fresh))).rejects.toThrow(/intégrité/);
+  });
 
   test('l’état normal passe, écriture après écriture', async () => {
     const { ctx } = await tampered(() => undefined);
@@ -281,4 +328,23 @@ describe('sceau d’intégrité', () => {
     expect(diag.code).toBe(0);
     expect(JSON.parse(diag.out)).toMatchObject({ integrity: 'ok', healthy: true, items: 2 });
   });
+
+  for (const [what, upgrade] of [
+    ['mise à niveau du sceau', (ctx: VaultContext) => unlockVault(ctx.db, ctx.path, PASSWORD)],
+    ['doctor --reseal', async (ctx: VaultContext) => (inspectVault(ctx, true), ctx)],
+  ] as const) {
+    test(`${what} : une clé publique d’audit remplacée n’est pas cautionnée`, async () => {
+      const { ctx } = await setup();
+      addItem(ctx, { name: 'k', type: 'note', value: 'v', tags: [] });
+      const genuine = Buffer.from(getMeta(ctx.db, 'audit.pub')!);
+      if (what !== 'doctor --reseal') sealIntegrityAt(ctx, 5);
+      setMeta(ctx.db, 'audit.pub', generateKeyPair().publicRaw);
+
+      const after = await upgrade(ctx);
+      expect(Buffer.from(getMeta(after.db, 'audit.pub')!).equals(genuine)).toBe(true);
+      expect(checkIntegrity(after)).toBe('ok');
+      if (what !== 'doctor --reseal') expect(readAudit(after).entries.some((entry) => entry.action === 'audit.key')).toBe(true);
+      after.db.close();
+    });
+  }
 });

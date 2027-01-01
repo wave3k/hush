@@ -395,6 +395,7 @@ export async function executeAdminOp(ctx: VaultContext, op: AdminDataOp, actor?:
   if (op.op === 'token.create' || op.op === 'token.rotate' || op.op === 'approve' || op.op === 'proposal.accept') assertNotProvisional(ctx.db);
   // VACUUM INTO refuse de tourner dans une transaction : la sauvegarde consigne elle-même.
   if (op.op === 'backup') {
+    verifyIntegrity(ctx);
     try {
       return createBackup(ctx, op.dest, actor ?? { kind: 'local' });
     } catch (error) {
@@ -421,6 +422,9 @@ export async function executeAdminOp(ctx: VaultContext, op: AdminDataOp, actor?:
       });
     }
     return atomic(ctx.db, () => {
+      // Dans la transaction : rien ne change le fichier entre le contrôle et la
+      // purge, et un refus passe par le journal.
+      if (op.op === 'audit.export' || op.op === 'audit.prune' || op.op === 'audit.retention') verifyIntegrity(ctx);
       const result = runAdmin(ctx, op, actor);
       if (logged) {
         const created = op.op === 'token.create' || op.op === 'token.rotate' ? (result as { id: string }).id : null;

@@ -14,6 +14,7 @@ import {
 import { fromUtf8, hkdf, open, seal, utf8 } from './crypto.ts';
 import { atomic, getClient, getMeta, getMetaText, setMeta } from './db.ts';
 import { AuthError, HushError } from './errors.ts';
+import { checkIntegrity, sealIntegrity } from './integrity.ts';
 
 /*
  * Journal d'audit
@@ -163,6 +164,29 @@ export function ensureAuditKey(ctx: AuditKeyCtx): boolean {
     writeAnchor(ctx, head(ctx.db).seq);
     return true;
   });
+}
+
+/**
+ * Remet la clé publique qui va avec la clé privée, seule des deux à être
+ * authentifiée. À appeler avant de sceller un état où elle n'était pas couverte
+ * (mise à niveau, « doctor --reseal ») : une clé remplacée deviendrait légitime.
+ * Renvoie true si elle avait été remplacée.
+ */
+export function restoreAuditPublicKey(ctx: AuditKeyCtx): boolean {
+  const current = getMeta(ctx.db, 'audit.pub');
+  let expected: Buffer;
+  try {
+    expected = Buffer.from(privateKey(ctx).x, 'base64url');
+  } catch {
+    // Clé privée absente ou illisible : aucune clé publique n'est digne de
+    // confiance, on en crée une paire. L'ancien journal reste signalé illisible.
+    ctx.db.query("DELETE FROM meta WHERE key = 'audit.pub'").run();
+    ensureAuditKey(ctx);
+    return current !== null;
+  }
+  if (current && expected.equals(Buffer.from(current))) return false;
+  setMeta(ctx.db, 'audit.pub', expected);
+  return true;
 }
 
 /**
@@ -362,8 +386,12 @@ export function applyRetention(ctx: AuditKeyCtx, plan: RetentionPlan, actor: Aud
     writeAuditBase(ctx, base);
     // L'ancre doit pointer sur la nouvelle tête, sinon `doctor` verrait un
     // journal tronqué sous l'ancre — ce qui est précisément le symptôme d'une
-    // vraie altération.
+    // vraie altération. Elle est dans le sceau : on le repose s'il était intact,
+    // sinon l'entrée qui suit prendrait ce changement pour une altération.
+    const sealCtx = { db: ctx.db, vmk: ctx.vmk, meta: { vaultId: ctx.meta.vaultId, wrapVersion: 2 } };
+    const intact = checkIntegrity(sealCtx) === 'ok';
     writeAnchor(ctx, head(ctx.db).seq);
+    if (intact) sealIntegrity(sealCtx);
     appendAudit(
       ctx.db,
       {
@@ -518,7 +546,19 @@ export function appendAudit(db: Database, event: AuditEvent, anchor?: AuditKeyCt
       chainHash(last.hash, seq, ts, ephPub, payload),
     );
 
-    if (anchor) refreshAnchor(anchor);
+    if (anchor) {
+      // v6+ : l'ancre est dans le sceau. On ne rescelle que si le coffre était
+      // intact avant d'avancer l'ancre — sinon un refus (proposition, etc.)
+      // blanchirait un fichier modifié hors de Hush.
+      const integrityCtx = {
+        db: anchor.db,
+        vmk: anchor.vmk,
+        meta: { vaultId: anchor.meta.vaultId, wrapVersion: 2 },
+      };
+      const intact = checkIntegrity(integrityCtx) === 'ok';
+      refreshAnchor(anchor);
+      if (intact) sealIntegrity(integrityCtx);
+    }
     return true;
   });
 }

@@ -270,7 +270,8 @@ export const EN: Record<string, string> = {
   "qui a lu ou changé quoi (50 dernières)": "who read or changed what (last 50)",
   "relire une sauvegarde": "re-read a backup",
   "copie vérifiée (défaut : ~/.hush/backups/)": "verified copy (default: ~/.hush/backups/)",
-  "accorder (--ttl 10m, --uses 1|unlimited, --allow-sensitive, --yes)": "grant (--ttl 10m, --uses 1|unlimited, --allow-sensitive, --yes)",
+  "accorder (--digest, --ttl 10m, --uses 1|unlimited, --allow-sensitive, --yes)":
+    "grant (--digest, --ttl 10m, --uses 1|unlimited, --allow-sensitive, --yes)",
   "serveur MCP en stdio (ssh vps hush mcp à distance)": "MCP server over stdio (ssh vps hush mcp remotely)",
   "diagnostic : intégrité, lisibilité, journal, droits": "diagnostics: integrity, readability, log, permissions",
   "générer une nouvelle clé de secours": "generate a new recovery key",
@@ -567,7 +568,21 @@ export const EN: Record<string, string> = {
   "coffre verrouillé": "vault locked",
   "coffre verrouillé — lance « hush unlock »": "vault locked — run `hush unlock`",
   "coffres": "vaults",
+  "Correctifs de sécurité : sceau du coffre, jetons, sauvegardes et journal. Le détail est dans le changelog.":
+    "Security fixes: vault seal, tokens, backups and audit log. Details are in the changelog.",
+  "« hush approve --yes » exige --digest, l’empreinte affichée par « hush pending ».":
+    "`hush approve --yes` requires --digest, the fingerprint shown by `hush pending`.",
+  "Coffre partagé entre plusieurs machines : mets-les toutes à jour. Une version plus ancienne le dirait modifié hors de Hush.":
+    "Vault opened from several machines: upgrade them all. An older version would report it as modified outside Hush.",
+  "Le coffre s’est verrouillé avant que tu notes les 24 mots : ils ont été effacés.":
+    "The vault locked before you wrote down the 24 words: they were erased.",
+  "L’ancienne clé ne vaut plus rien. Fais-en une autre : hush recovery-key":
+    "The old key no longer works. Make another one: hush recovery-key",
   "confirmation requise : relance avec --yes": "confirmation required: run again with --yes",
+  "--yes exige --digest <empreinte> (celle de « hush pending »)":
+    "--yes requires --digest <fingerprint> (from \"hush pending\")",
+  "--digest attend l’empreinte à 64 caractères hex (celle de « hush pending »)":
+    "--digest expects the 64-character hex fingerprint (from \"hush pending\")",
   "confirmer": "confirm",
   "connecte-toi une fois à la main et vérifie la clé d’hôte.": "connect once by hand and check the host key.",
   "copier": "copy",
@@ -1091,7 +1106,8 @@ export const EN: Record<string, string> = {
   "Nom du secret, sans espace": "Name of the secret, without spaces",
   "Propose un nouveau secret (clé que tu viens de créer, mot de passe généré…). Il n'entre dans le coffre que si l'humain l'accepte, et ne remplace jamais un secret existant. Tu n'y as pas accès ensuite : demande-le comme les autres.": "Propose a new secret (a key you just created, a generated password…). It enters the vault only if the human accepts it, and never replaces an existing secret. You do not get access to it: request it like any other.",
   "Préfère « command » à « value » : la commande tourne ici, sa sortie devient la valeur et ne t'est pas rendue.": "Prefer \"command\" to \"value\": the command runs here, its output becomes the value and is not returned to you.",
-  "Rien n’a été proposé : {reason}. Sa sortie standard n’est pas montrée.": "Nothing was proposed: {reason}. Its standard output is not shown.",
+  "Rien n’a été proposé : {reason}. Ce que la commande a affiché n’est pas montré, erreurs comprises : il peut contenir le secret.":
+    "Nothing was proposed: {reason}. What the command printed is not shown, errors included: it may contain the secret.",
   "SECRET PROPOSÉ": "PROPOSED SECRET",
   "Type du secret (défaut api_token)": "Type of the secret (default api_token)",
   "[a] ajouter · [v] voir la valeur · [r] refuser · [Entrée] plus tard : ": "[a] add · [v] view the value · [d] deny · [Enter] later: ",
@@ -1288,7 +1304,8 @@ export const EN: Record<string, string> = {
   "la clé de secours compte 24 mots ({length} saisis)": "the recovery key has 24 words ({length} entered)",
   "appareil {label} révoqué": "device {label} revoked",
   "· expire dans {expires_in_seconds}": "· expires in {expires_in_seconds}",
-  "usage : hush approve <id> [--ttl 10m] [--uses 1|unlimited]": "usage: hush approve <id> [--ttl 10m] [--uses 1|unlimited]",
+  "usage : hush approve <id> [--ttl 10m] [--uses 1|unlimited] [--digest …]":
+    "usage: hush approve <id> [--ttl 10m] [--uses 1|unlimited] [--digest …]",
   "· dernière activité {last_activity}": "· last activity {last_activity}",
   "usage : hush audit export <fichier.json> [--keep-days 365]": "usage: hush audit export <file.json> [--keep-days 365]",
   "usage : hush check <nom> [--require repo,workflow] [--json]": "usage: hush check <name> [--require repo,workflow] [--json]",
@@ -1321,6 +1338,10 @@ export const EN: Record<string, string> = {
   "{name} revenu à la version {version}": "{name} rolled back to version {version}",
   "Demande {id} refusée": "Request {id} denied",
   "{v} d’agent {v2} dans la sauvegarde. Un jeton révoqué après": "{v} for agents {v2} in the backup. A token revoked after",
+  "  {v} d’appareil {v2} dans la sauvegarde. Un appareil désappairé après": "  {v} {v2} in the backup. A device unpaired after",
+  "  la sauvegarde est redevenu valable : vérifie avec « hush clients » et « hush unpair ».": "  the backup is valid again: check with `hush clients` and `hush unpair`.",
+  "appairé": "paired",
+  "appairés": "paired",
   "contexte « {name} » oublié": "context \"{name}\" forgotten",
   "jeton (HUSH_TOKEN)": "token (HUSH_TOKEN)",
   "outil inconnu : {name}": "unknown tool: {name}",
@@ -1356,6 +1377,7 @@ export const EN: Record<string, string> = {
   "identifiant de demande invalide : {query}": "invalid request id: {query}",
   "aucune demande avec l'identifiant {query}": "no request with id {query}",
   "demande {id} déjà {status}": "request {id} already {status}",
+  "cette demande a déjà été close — elle ne peut plus être rouverte": "this request was already closed — it cannot be opened again",
   "identifiant ambigu « {query} » : {v}": "ambiguous id \"{query}\": {v}",
   "demande {id}{v}": "request {id}{v}",
   "jeton introuvable : {id}": "token not found: {id}",

@@ -27,8 +27,9 @@ import {
   type AuditExport,
 } from '../src/audit.ts';
 import { openDb, setMeta } from '../src/db.ts';
+import { checkIntegrity } from '../src/integrity.ts';
 import { executeAdminOp } from '../src/ops.ts';
-import { initVault, unlockVault, type VaultContext } from '../src/vault.ts';
+import { addItem, initVault, unlockVault, type VaultContext } from '../src/vault.ts';
 import { removeDir } from './support/rm.ts';
 import { expectMode } from './support/platform.ts';
 
@@ -361,10 +362,44 @@ describe('docteur', () => {
     expect(report.audit.problems).toEqual([]);
     expect(report.integrity).toBe('ok');
   });
+
+  test('purger un journal dont la tête n’est pas ancrée laisse le coffre intact', async () => {
+    const { ctx } = await setup();
+    seed(ctx, 5, 2);
+    // Écrite sans la VMK, comme par un agent : l'ancre est en retard.
+    appendAudit(ctx.db, { actor: LOCAL, action: 'agent', outcome: 'ok' });
+    expect(checkIntegrity(ctx)).toBe('ok');
+    expect(applyRetention(ctx, planRetention(ctx, 365), LOCAL)).toBe(5);
+    expect(checkIntegrity(ctx)).toBe('ok');
+    expect(readAudit(ctx)).toMatchObject({ state: 'ok', unanchored: 0 });
+  });
+
+  test('purger un coffre déjà altéré ne le rescelle pas', async () => {
+    const { ctx } = await setup();
+    seed(ctx, 5, 2);
+    setMeta(ctx.db, 'integrity.mac', '00'.repeat(32));
+    applyRetention(ctx, planRetention(ctx, 365), LOCAL);
+    expect(checkIntegrity(ctx)).toBe('altéré');
+  });
 });
 
 describe('une purge n’efface pas de preuve', () => {
   const run = (ctx: VaultContext, op: Parameters<typeof executeAdminOp>[1]) => executeAdminOp(ctx, op, LOCAL);
+
+  test('sceau du coffre cassé : ni export, ni rétention, ni prune', async () => {
+    const { home, ctx } = await setup();
+    seed(ctx, 5, 2);
+    addItem(ctx, { name: 'k', type: 'note', value: 'v', tags: [] });
+    ctx.db.query("UPDATE items SET payload = x'00'").run();
+    const file = join(home, 'export.json');
+    await expect(run(ctx, { op: 'audit.export', keepDays: 365, dest: file })).rejects.toThrow(/intégrité/);
+    await expect(run(ctx, { op: 'audit.retention', keepDays: 365 })).rejects.toThrow(/intégrité/);
+    await expect(run(ctx, { op: 'audit.prune', keepDays: 365, archive: file })).rejects.toThrow(/intégrité/);
+    expect(existsSync(file)).toBe(false);
+    // Les refus de ce qui écrit ou efface laissent une trace.
+    const refused = readAudit(ctx).entries.filter((entry) => entry.outcome === 'error').map((entry) => entry.action);
+    expect(refused.sort()).toEqual(['audit.export', 'audit.prune']);
+  });
 
   test('journal altéré : ni export ni purge, et il reste altéré', async () => {
     const { home, ctx } = await setup();

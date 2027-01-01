@@ -132,6 +132,15 @@ export async function startBroker(home: string): Promise<void> {
     };
   };
 
+  /** Un mot de passe est en cours de vérification : l'échéance attend le résultat. */
+  let proving = false;
+  const lockIfIdle = (): void => {
+    if (!ctx || proving || autoLockSeconds === 0) return;
+    if ((Date.now() - lastActivity) / 1000 >= autoLockSeconds) {
+      wipe(t("auto-lock après {autoLockSeconds} s d'inactivité", { autoLockSeconds }));
+    }
+  };
+
   let shutdown = (): void => {};
   let unlockQueue: Promise<void> = Promise.resolve();
   let waitingUnlocks = 0;
@@ -167,8 +176,18 @@ export async function startBroker(home: string): Promise<void> {
       throw new AuthError(t('depuis une session de shell, cette action demande le mot de passe maître'));
     }
     await inPasswordQueue(async () => {
-      const check = await unlockVault(touch().db, dbPath, password, actor);
-      check.vmk.fill(0);
+      if (!ctx) throw new AuthError(t('coffre verrouillé — lance « hush unlock »'));
+      // Seul un mot de passe juste compte comme une activité. Faux, l'échéance
+      // est appliquée tout de suite : des essais à la chaîne ne la repoussent pas.
+      proving = true;
+      try {
+        const check = await unlockVault(ctx.db, dbPath, password, actor, undefined, ctx.vmk);
+        check.vmk.fill(0);
+        lastActivity = Date.now();
+      } finally {
+        proving = false;
+        lockIfIdle();
+      }
     });
     // Verrouillé pendant la vérification : la session ne vaut plus rien.
     if (!sessionValid(session)) throw new AuthError(t('session expirée ou invalide — relance `eval "$(hush unlock)"`'));
@@ -178,7 +197,7 @@ export async function startBroker(home: string): Promise<void> {
     // Déjà déverrouillé : le mot de passe est quand même vérifié, sinon
     // n'importe qui obtiendrait une session en appelant « unlock ».
     if (ctx) {
-      const check = await unlockVault(ctx.db, dbPath, password);
+      const check = await unlockVault(ctx.db, dbPath, password, undefined, undefined, ctx.vmk);
       check.vmk.fill(0);
     } else {
       const db = openDb(dbPath);
@@ -272,6 +291,7 @@ export async function startBroker(home: string): Promise<void> {
           if (!Number.isFinite(seconds) || seconds < 0 || seconds > 86_400) {
             throw new HushError(t('délai auto-lock invalide'));
           }
+          if (!sessions.get(hashSession(session!))) await proveOwner(session!, password, op.op);
           // Persisté avant de changer la valeur en mémoire : un redémarrage du
           // démon retrouve le même délai, même si le client ne le réapplique pas.
           const preferences = loadConfig(home).preferences;
@@ -407,12 +427,7 @@ export async function startBroker(home: string): Promise<void> {
     /* systèmes sans chmod utile (Windows) */
   }
 
-  const timer = setInterval(() => {
-    if (!ctx || autoLockSeconds === 0) return;
-    if ((Date.now() - lastActivity) / 1000 >= autoLockSeconds) {
-      wipe(t("auto-lock après {autoLockSeconds} s d'inactivité", { autoLockSeconds }));
-    }
-  }, 1000);
+  const timer = setInterval(lockIfIdle, 1000);
   timer.unref?.();
 
   process.on('SIGINT', shutdown);

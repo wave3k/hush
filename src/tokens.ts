@@ -2,6 +2,7 @@
 import { t } from './i18n.ts';
 import { appendAudit, auditQuietly, messageOf, type AuditActor } from './audit.ts';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { safeText } from './text.ts';
 import { cleanName, cleanTags, LIMITS, nameKey } from './limits.ts';
 import type { Database } from 'bun:sqlite';
 import {
@@ -36,6 +37,7 @@ import {
   itemsNeedingRotation,
   listStoredVersions,
   listTokenIdsForItem,
+  markRotation,
   markRotationForToken,
   setItemKey,
   setTokenScope,
@@ -59,7 +61,7 @@ import {
   type VaultContext,
 } from './vault.ts';
 import { AuthError, HushError } from './errors.ts';
-import { checkIntegrity, sealIntegrity, verifyIntegrity } from './integrity.ts';
+import { checkIntegrity, keepingSealBroken, sealIntegrity, verifyIntegrity } from './integrity.ts';
 import type { ItemFull, ItemSummary } from './ops.ts';
 
 export const TOKEN_PREFIX = 'hush_';
@@ -97,6 +99,11 @@ interface ScopeMeta {
   sensitiveOk?: boolean;
   /** Quota accordé à la création (null : illimité). Absent : jeton antérieur à ce champ. */
   uses?: number | null;
+  /**
+   * Jeton antérieur dont le décompte était absent au premier déverrouillage après
+   * la 0.2.4 : on ne scellera jamais un `uses_left` écrit plus tard dans le fichier.
+   */
+  usesUnknown?: true;
 }
 
 /**
@@ -131,7 +138,8 @@ export function withScope(ctx: VaultContext, row: TokenRow): TokenRow {
     // Un jeton créé avant ce champ garde ce qu'il avait : on ne lui retire rien
     // en silence. Tout jeton neuf porte une valeur explicite.
     sensitiveOk: meta.sensitiveOk ?? true,
-    quota: meta.uses,
+    // usesUnknown : le décompte manquait déjà — quota reste absent à jamais.
+    quota: meta.usesUnknown === true ? undefined : meta.uses,
   };
 }
 
@@ -666,6 +674,8 @@ export function getForToken(read: TokenRead, db: Database, name: string): ItemFu
   );
 }
 
+const clip = (text: unknown, max: number): string => safeText(String(text).slice(0, max));
+
 /**
  * Lecture complète par jeton, sous un seul verrou d'écriture : authentification,
  * balayage, déchiffrement et décompte du quota. Sans transaction, plusieurs
@@ -683,7 +693,8 @@ export function readWithToken(
   // la prochaine opération humaine. Le jeton présenté n'est jamais consigné.
   let tokenId: string | null = null;
   const actor = (): AuditActor => ({ kind: 'token', id: tokenId, ...(client ? { client } : {}) });
-  const requested = op.op === 'get' ? { name: op.name } : null;
+  // Le nom demandé vient du porteur du jeton : borné avant d'entrer au journal.
+  const requested = op.op === 'get' ? { name: clip(op.name, LIMITS.name) } : null;
 
   // Le balayage d'abord, dans sa propre transaction : un jeton expiré
   // perd ses clés dès sa première tentative — même si la lecture échoue ensuite,
@@ -715,7 +726,7 @@ export function readWithToken(
       return item;
     });
   } catch (error) {
-    auditQuietly(db, { actor: actor(), action: op.op, item: requested, outcome: 'denied', detail: messageOf(error) });
+    auditQuietly(db, { actor: actor(), action: op.op, item: requested, outcome: 'denied', detail: clip(messageOf(error), 300) });
     throw error;
   }
 }
@@ -737,13 +748,30 @@ export function tokenCovers(db: Database, token: string, name: string): boolean 
 
 export { revokeToken } from './db.ts';
 
+/**
+ * Rotations sur un coffre altéré : un item illisible reste en attente, sans
+ * empêcher ni la révocation ni le renouvellement des autres.
+ */
+function rotateWhatOpens(ctx: VaultContext): void {
+  enforceTokenAuth(ctx);
+  for (const id of itemsNeedingRotation(ctx.db)) {
+    try {
+      atomic(ctx.db, () => rotateItemKey(ctx, id));
+    } catch {
+      /* fichier retouché : la rotation se fera une fois l'item rétabli */
+    }
+  }
+}
+
 /** Révocation avec la VMK en main : les clés vues par le jeton changent tout de suite. */
 export function revokeAndRotate(ctx: VaultContext, id: string): boolean {
   return atomic(ctx.db, () => {
-    // Retirer un accès marche même sur un coffre modifié hors de Hush : les clés
-    // du jeton sont détruites, les rotations attendent qu'il soit rétabli.
+    // Les clés du jeton sont détruites même si le sceau est rompu. La rotation
+    // des items suit toujours : sinon un agent remet l'ancien jeton et l'ancien
+    // sceau après coup, et relit les valeurs écrites après la révocation.
     const revoked = revokeTokenRow(ctx.db, id);
     if (checkIntegrity(ctx) === 'ok') maintainKeys(ctx);
+    else if (revoked) keepingSealBroken(ctx, () => rotateWhatOpens(ctx));
     return revoked;
   });
 }
@@ -880,9 +908,25 @@ export function tokenAuthState(ctx: AuthCtx, row: TokenRow): TokenAuthState {
 export const tokenTrusted = (ctx: AuthCtx, row: TokenRow): boolean =>
   row.revokedAt === null && tokenAuthState(ctx, row) === 'live' && isTokenUsable(row);
 
+function markRotationForScope(ctx: VaultContext, row: TokenRow): void {
+  let covered: DecryptedItem[];
+  try {
+    // Corbeille comprise : un item restauré puis modifié garderait sinon son ancienne clé.
+    const scope = withScope(ctx, row);
+    covered = listItems(ctx, true).filter((item) => matchesScope(scope, item.payload));
+  } catch {
+    // Périmètre ou item illisible (fichier retouché) : reste la liste des clés.
+    return;
+  }
+  for (const item of covered) markRotation(ctx.db, item.id);
+}
+
 /** Jeton mort : clés détruites, items marqués pour rotation, étiquette « morte ». */
 function killToken(ctx: VaultContext, row: TokenRow): void {
   markRotationForToken(ctx.db, row.id);
+  // La liste de ses clés s'efface sans la VMK : ce que son périmètre couvre,
+  // authentifié lui, est renouvelé aussi.
+  markRotationForScope(ctx, row);
   ctx.db.query('DELETE FROM token_keys WHERE token_id = ?').run(row.id);
   ctx.db.query("UPDATE tokens SET sk_vmk = X'00', sk_token = X'00' WHERE id = ?").run(row.id);
   setTokenAuth(ctx.db, row.id, deadTag(ctx, row.id));
@@ -987,10 +1031,33 @@ function backfillQuotas(ctx: VaultContext): boolean {
   for (const raw of listTokens(ctx.db)) {
     if (!raw.scopeEnc || !tokenTrusted(ctx, raw)) continue;
     const row = withScope(ctx, raw);
-    // Sans décompte dans le fichier, rien ne dit si ce jeton était illimité ou
-    // si son quota a été effacé avant la mise à niveau : on ne scelle pas
-    // « illimité ». Il garde ses clés, sans en recevoir de nouvelles.
-    if (row.quota !== undefined || row.usesLeft === null) continue;
+    if (row.quota !== undefined) continue;
+    // Déjà figé comme « inconnu » : un uses_left écrit plus tard ne compte pas.
+    let meta: ScopeMeta;
+    try {
+      meta = JSON.parse(fromUtf8(open(scopeMetaKey(ctx), raw.scopeEnc!, aad('token-meta', raw.id)))) as ScopeMeta;
+    } catch {
+      continue;
+    }
+    if (meta.usesUnknown === true) continue;
+
+    if (row.usesLeft === null) {
+      // Sans décompte : on ne scelle pas « illimité », et on empêche qu'un
+      // uses_left apparaisse ensuite pour débloquer rotate / backfill.
+      row.scopeEnc = sealScope(ctx, row.id, {
+        name: row.name,
+        tags: row.tags,
+        types: row.types,
+        items: row.items,
+        sensitiveOk: row.sensitiveOk === true,
+        usesUnknown: true,
+      });
+      setTokenScope(ctx.db, row.id, row.scopeEnc);
+      setTokenAuth(ctx.db, row.id, liveTag(ctx, row));
+      changed = true;
+      continue;
+    }
+    // Un décompte était encore là au premier passage : on le fige.
     row.scopeEnc = sealScope(ctx, row.id, {
       name: row.name,
       tags: row.tags,
@@ -1047,11 +1114,21 @@ export function rotateToken(ctx: VaultContext, id: string): CreatedToken {
   }
   // Quota inconnu (jeton d'avant la 0.2.4) : il a pu être effacé dans le fichier,
   // et le renouveler donnerait un jeton illimité.
-  if (row.quota === undefined && row.usesLeft === null) {
+  // Quota inconnu (périmètre sans « uses », éventuellement figé usesUnknown) :
+  // un uses_left écrit dans le fichier ne doit jamais débloquer le renouvellement.
+  if (row.quota === undefined) {
     throw new HushError(t('nombre d’usages inconnu pour ce jeton ancien : {name} — crée-en un nouveau avec « token create »', { name: row.name }));
   }
 
   return ctx.db.transaction(() => {
+    // Un jeton à quota ne doit pas gagner, au renouvellement, les secrets
+    // ajoutés après sa création (THREAT-MODEL). createToken emballe tout le
+    // périmètre courant : on retire ce que l'ancien jeton n'avait pas.
+    // Les clés d'abord contrôlées : une ligne ajoutée à la main dans le fichier
+    // ferait sinon passer un secret pour déjà accordé.
+    verifyIntegrity(ctx);
+    maintainKeys(ctx);
+    const held = new Set(listTokenKeys(ctx.db, row.id).map((key) => key.itemId));
     const created = createToken(ctx, {
       name: row.name,
       tags: row.tags,
@@ -1062,6 +1139,13 @@ export function rotateToken(ctx: VaultContext, id: string): CreatedToken {
       expiresAt: row.expiresAt,
       uses: row.usesLeft,
     });
+    if (!unlimited(row)) {
+      for (const key of listTokenKeys(ctx.db, created.row.id)) {
+        if (held.has(key.itemId)) continue;
+        deleteTokenKey(ctx.db, created.row.id, key.itemId);
+        created.items -= 1;
+      }
+    }
     revokeAndRotate(ctx, row.id);
     return created;
   })();
