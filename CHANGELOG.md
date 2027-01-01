@@ -23,8 +23,9 @@ older ones report it as modified outside Hush.
 - From a shell session, changing the auto-lock delay, revealing a proposed secret and
   `hush audit export` or `prune` ask for the master password. Scripts need
   `HUSH_PASSWORD`.
-- An empty vault that was never taken over counts as provisional: it asks for a password
-  and gives a new recovery key. Its marker may have been erased before this version.
+- A vault with no secret and no token that was never taken over counts as provisional: it
+  asks for a password, gives a new recovery key and forgets its paired devices. Its
+  marker may have been erased before this version.
 - A quota token already rotated with an older version may hold secrets added after it was
   created, and nothing in the vault tells which. Revoke it and create a new one.
 
